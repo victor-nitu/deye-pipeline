@@ -107,6 +107,17 @@ class PipelineTests(unittest.TestCase):
         empty = client.get(f"/api/stations/7/power?start={first + 5500}&end={first + 5600}")
         self.assertIsNone(empty.json["stats"]["peak_production"])
         self.assertEqual(empty.json["stats"]["paired_readings"], 0)
+        self.db.executemany("INSERT INTO power VALUES (?, ?, ?, ?)", [
+            (7, first - 1, 0, None),
+            (7, first + 86400, None, None),
+            (8, first + 86400, 2, 1),
+            (7, first + 31 * 86400, None, 1),
+        ])
+        chart = client.get(f"/api/stations/7/power?start={first}&end={first + 5400}")
+        self.assertEqual(chart.json["pagination"], {
+            "previous_day": True, "next_day": False,
+            "previous_month": True, "next_month": True,
+        })
         self.assertGreater(len(client.get("/api/archive").json), 0)
         self.assertEqual(len(self.source.calls), source_count)
         self.assertEqual(refetch().status_code, 403)

@@ -23,6 +23,31 @@ from .source import Source
 LOG = logging.getLogger(__name__)
 
 
+def available_periods(db, station, start, zone):
+    day = datetime.fromtimestamp(start, ZoneInfo(zone)).date()
+    month = day.replace(day=1)
+    previous_month = (month - timedelta(days=1)).replace(day=1)
+    next_month = (month + timedelta(days=32)).replace(day=1)
+    following_month = (next_month + timedelta(days=32)).replace(day=1)
+    periods = (
+        ("previous_day", day - timedelta(days=1), day),
+        ("next_day", day + timedelta(days=1), day + timedelta(days=2)),
+        ("previous_month", previous_month, month),
+        ("next_month", next_month, following_month),
+    )
+    arguments = [value for name, first, last in periods
+                 for value in (name, stamp(first.isoformat(), zone), stamp(last.isoformat(), zone))]
+    return dict(db.execute("""
+        SELECT period.name, EXISTS (
+            SELECT 1 FROM power
+            WHERE station=? AND stamp>=period.first_stamp AND stamp<period.last_stamp
+            AND (production IS NOT NULL OR consumption IS NOT NULL)
+        )
+        FROM (VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?), (?, ?, ?))
+            AS period(name, first_stamp, last_stamp)
+    """, [station, *arguments]).fetchall())
+
+
 class Service:
     def __init__(self):
         owner = store.exclusive_owner()
@@ -305,6 +330,7 @@ def create_app(service=None, start=True):
                 AND (production IS NOT NULL OR consumption IS NOT NULL)
                 ORDER BY stamp DESC LIMIT 1
             """, [station, start, end, int(time.time())]).fetchone()
+            pagination = available_periods(db, station, start, zone)
         checkpoint = database().execute("SELECT fetched_at, through FROM coverage WHERE endpoint=? AND scope=?",
                                         [POWER, str(station)]).fetchone()
         latest_fetch = db.execute("""
@@ -315,7 +341,7 @@ def create_app(service=None, start=True):
                     ("average_production", "peak_production", "average_consumption",
                      "peak_consumption", "average_delta", "paired_readings"), stats
                 )), "fetched_at": checkpoint[0] if checkpoint else None,
-                "latest_fetched_at": latest_fetch,
+                "latest_fetched_at": latest_fetch, "pagination": pagination,
                 "latest": dict(zip(("stamp", "production", "consumption", "delta"), latest))
                 if latest else None,
                 "covered_through": checkpoint[1] if checkpoint else None}

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ArrowRight, LogOut, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronsLeft, ChevronsRight, LogOut, Sun } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { dateKey, dayBounds, format, readRange, saveRange, shiftDay } from "./dates";
+import { dateKey, dayBounds, format, monthBounds, readRange, saveRange, shiftDay, shiftMonth } from "./dates";
 import { PowerChart } from "./power-chart";
 import "./index.css";
 
@@ -136,7 +136,8 @@ function Dashboard({ permissions, onExpired, dark }) {
   const station = permissions.stations.find(({ id }) => String(id) === stationId) ?? permissions.stations[0];
   const zone = station?.zone;
   const today = zone && dateKey(Date.now() / 1000, zone);
-  const active = range.day ? dayBounds(range.day) : range.start ? range : today ? dayBounds(today) : {};
+  const active = range.month ? monthBounds(range.month)
+    : range.day ? dayBounds(range.day) : range.start ? range : today ? dayBounds(today) : {};
   const liveField = (stamp) => `${dateKey(stamp, zone)}T${new Intl.DateTimeFormat("en-GB", {
     timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).format(stamp * 1000)}`;
@@ -144,7 +145,9 @@ function Dashboard({ permissions, onExpired, dark }) {
     ? { start: liveField(now - 43200), end: liveField(now + 43200) }
     : active;
   const fields = edited ?? shownRange;
-  const displayedDay = range.day ?? (range.start ? range.start.slice(0, 10) : today);
+  const displayedDay = active.start?.slice(0, 10);
+  const displayedMonth = displayedDay?.slice(0, 7);
+  const pagination = series?.pagination;
   const activeSelection = series && selection && selection[0] >= series.start &&
     selection[1] <= series.end ? selection : null;
 
@@ -157,7 +160,7 @@ function Dashboard({ permissions, onExpired, dark }) {
       const { signal } = controller;
       const currentTime = Math.floor(Date.now() / 1000);
       const query = live ? new URLSearchParams({ start: currentTime - 43200, end: currentTime + 43200 })
-        : range.day || range.start ? new URLSearchParams(active) : "";
+        : range.month || range.day || range.start ? new URLSearchParams(active) : "";
       const path = `/api/stations/${station.id}`;
       const readCache = async () => {
         const data = await api(`${path}/power?${query}`, { signal });
@@ -315,16 +318,27 @@ function Dashboard({ permissions, onExpired, dark }) {
       {permissions.can_read && <Card>
         <CardHeader className="gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
           <CardTitle><h2>{live ? "Live power" : range.start ? "Custom interval" : displayedDay && format(
-            Date.parse(`${displayedDay}T12:00:00Z`) / 1000, "UTC", { dateStyle: "long" },
+            Date.parse(`${displayedDay}T12:00:00Z`) / 1000, "UTC",
+            range.month ? { month: "long", year: "numeric" } : { dateStyle: "long" },
           )}</h2></CardTitle>
-          {!live && <nav aria-label="Chart day" className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={() => selectRange({ day: shiftDay(displayedDay, -1) })}>
+          {!live && pagination && Object.values(pagination).some(Boolean) &&
+          <nav aria-label="Chart period" className="flex flex-wrap gap-2">
+            {pagination.previous_month && <Button type="button" variant="outline"
+              onClick={() => selectRange({ month: shiftMonth(displayedMonth, -1) })}>
+              <ChevronsLeft /> Previous month
+            </Button>}
+            {pagination.previous_day && <Button type="button" variant="outline"
+              onClick={() => selectRange({ day: shiftDay(displayedDay, -1) })}>
               <ArrowLeft /> Previous day
-            </Button>
-            <Button type="button" variant="outline" disabled={displayedDay >= today}
+            </Button>}
+            {pagination.next_day && <Button type="button" variant="outline"
               onClick={() => selectRange({ day: shiftDay(displayedDay, 1) })}>
               Next day <ArrowRight />
-            </Button>
+            </Button>}
+            {pagination.next_month && <Button type="button" variant="outline"
+              onClick={() => selectRange({ month: shiftMonth(displayedMonth, 1) })}>
+              Next month <ChevronsRight />
+            </Button>}
           </nav>}
         </CardHeader>
         <CardContent>

@@ -16,6 +16,11 @@ export function shiftDay(day, offset) {
   return date.toISOString().slice(0, 10);
 }
 
+export function shiftMonth(month, offset) {
+  const date = new Date(`${month}-01T00:00:00Z`);
+  date.setUTCMonth(date.getUTCMonth() + offset);
+  return date.toISOString().slice(0, 7);
+}
 
 const rangeCookie = "deye_range";
 
@@ -26,6 +31,8 @@ export function readRange() {
   if (match) {
     try {
       const value = JSON.parse(decodeURIComponent(match.slice(rangeCookie.length + 1)));
+      if (value?.month && /^\d{4}-\d{2}$/.test(value.month) &&
+          shiftMonth(value.month, 0) === value.month) return { month: value.month };
       if (value?.day && /^\d{4}-\d{2}-\d{2}$/.test(value.day) &&
           shiftDay(value.day, 0) === value.day) return { day: value.day };
       const localTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
@@ -45,4 +52,8 @@ export function saveRange(range) {
 
 export function dayBounds(day) {
   return { start: `${day}T00:00`, end: `${shiftDay(day, 1)}T00:00` };
+}
+
+export function monthBounds(month) {
+  return { start: `${month}-01T00:00`, end: `${shiftMonth(month, 1)}-01T00:00` };
 }
