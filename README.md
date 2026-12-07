@@ -1,0 +1,134 @@
+# DeyeCloud pipeline
+
+A private DeyeCloud archive and solar power dashboard. One Docker Compose
+service schedules DeyeCloud reads, stores complete successful responses in
+DuckDB, and serves production and consumption in kW. Dashboard and archive
+reads use the local database. Only scheduled syncs and authorized refetch jobs
+call DeyeCloud.
+
+## Start locally
+
+Create `secrets/deye.json` with OpenAPI application credentials and the
+DeyeCloud account that can read the plants:
+
+```json
+{
+  "appId": "your app ID",
+  "appSecret": "your app secret",
+  "email": "your DeyeCloud email",
+  "passwordSha256": "lowercase hexadecimal SHA-256 of your DeyeCloud password"
+}
+```
+
+You can use `username` in place of `email` or include `companyId` for a
+business-member token. A file containing only `{"accessToken":"…"}` works
+with a token you manage yourself. Keep the secret file private. The service
+refreshes app-issued tokens automatically.
+
+From the repository directory, generate the separate cron credential and
+create your first user:
+
+```sh
+umask 077
+mkdir -p secrets backups
+openssl rand -hex 32 > secrets/backup-token
+docker compose build
+docker compose run --rm --no-deps pipeline python -m pipeline.cli user victor --read --refetch
+docker compose up -d
+```
+
+Open <http://127.0.0.1:8080>. The graph defaults to today in the selected
+station's time zone. Custom date and time inputs also use that time zone.
+Run the offline `user` command with the service stopped to create or update
+accounts. Supply either or both permission flags to set the account's
+permissions. For remote deployment, place the service behind HTTPS, set
+`SECURE_COOKIES=1` and provide a stable random `SESSION_SECRET`. Keep one
+service replica as long as it uses the local DuckDB file.
+
+## Settings
+
+Set these in a local `.env` and recreate the service after changes.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DEYE_REGION` | `eu` | Deye data center, one of `eu`, `am`, or `india` |
+| `DEYE_BUSINESS_INVENTORY` | `0` | Set to `1` with a business token and `HISTORY_START` to also archive devices unattached to a station |
+| `HISTORY_START` | Station start date | Override with the earliest date to request, such as `2026-12-01`. Required when DeyeCloud omits the station start. |
+| `STATION_TIMEZONE` | `Europe/Bucharest` | Fallback if upstream does not supply a valid IANA zone |
+| `LIVE_SYNC_SECONDS` | `900` | Power, device telemetry, snapshots, and alarms |
+| `DAILY_SYNC_SECONDS` | `86400` | Station/device discovery, measurement catalogs, and completed daily history |
+| `SYNC_OVERLAP_SECONDS` | `600` | Recent overlap on timestamp-based incremental reads |
+| `HISTORY_WINDOW_SECONDS` | `3600` | Request window for timestamp-based history |
+| `DEYE_REQUESTS_PER_MINUTE` | `30` | Shared per-process budget for all DeyeCloud requests |
+| `DEYE_WATTS_PER_POWER_UNIT` | `1` | Station power conversion factor before dividing watts by 1,000 |
+| `PIPELINE_PORT` | `8080` | Published port, bound to localhost |
+| `HOST_BACKUP_DIRECTORY` | `./backups` | Private host directory for database snapshots |
+
+The collector discovers accessible stations and their associated devices.
+It archives the documented inventory, latest readings, timestamped history,
+alarms, measurement-point catalogs, and daily history for supported sources.
+Available history and fields depend on the DeyeCloud account and device.
+Check `docker compose logs pipeline` for upstream failures or unsupported
+streams. Failed windows are retried from the last successful checkpoint.
+A checkpoint marks a completed request interval. An empty successful
+response cannot establish whether the upstream source retained readings
+for that interval, so the graph plots gaps where samples are missing.
+
+## Private API
+
+Authenticate with `POST /api/login` using a JSON object with `user` and
+`password`, and retain the session cookie. Read endpoints are:
+
+- `GET /api/stations`
+- `GET /api/stations/{id}/power`, optionally with `start` and `end`
+- `GET /api/archive`, optionally with `endpoint`, `scope`, and `after`
+  (the last returned digest for pagination)
+
+The power API accepts ISO timestamps or Unix seconds, with an exclusive
+end. It averages power when a long range needs downsampling. Use
+`POST /api/stations/{id}/refetch` with `{}` for a recent refresh or
+`{"start":"…","end":"…"}` for a repair. Poll `GET /api/jobs/{id}` for
+progress. Duplicate in-flight requests share a job and each accepted
+request counts against that user's rolling two-per-minute limit.
+
+## Back up and recover
+
+From a separate host cron, run the following command daily from the
+repository directory. It submits a job and returns its ID immediately.
+
+```sh
+docker compose exec -T pipeline python -m pipeline.cli backup
+```
+
+Check completion using:
+
+```sh
+docker compose exec -T pipeline python -m pipeline.cli backup-status JOB_ID
+```
+
+The service writes a verified DuckDB snapshot and SHA-256 manifest to the
+backup directory. Each successful backup has its own filename. Keep the
+two files together and place the backup directory on storage independent
+of the DuckDB volume if you need recovery after host loss.
+
+After corruption, stop the service and restore the chosen backup. Use its
+actual filename in place of `deye-TIMESTAMP.duckdb`.
+
+```sh
+docker compose stop pipeline
+docker compose run --rm --no-deps pipeline python -m pipeline.cli restore /backups/deye-TIMESTAMP.duckdb
+docker compose up -d
+```
+
+Restore validates the backup before moving the old database and its WAL,
+if present, to a timestamped quarantine directory on the data volume.
+The collector resumes from each restored stream's checkpoint at startup.
+
+## Tests
+
+```sh
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+```
+
+[DeyeCloud endpoint reference](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html)

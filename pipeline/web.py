@@ -1,0 +1,305 @@
+"""Single-process service for collection, backup jobs and private reads."""
+import atexit
+import json
+import logging
+import os
+import secrets
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+import duckdb
+from flask import Flask, abort, g, jsonify, render_template, request, session
+from werkzeug.security import check_password_hash
+
+from . import store
+from .collector import Collector, POWER, stamp
+from .source import Source
+
+LOG = logging.getLogger(__name__)
+
+
+class Service:
+    def __init__(self):
+        owner = store.exclusive_owner()
+        owner.__enter__()
+        atexit.register(owner.__exit__, None, None, None)
+        self.db = duckdb.connect(str(store.DB))
+        self.db.execute(store.SCHEMA)
+        self.db.execute("UPDATE jobs SET state='failed', detail='Service restarted' WHERE state='running'")
+        self.jobs_lock = threading.Lock()
+        self.wake = threading.Event()
+        self.collector = Collector(Source())
+        self.live_seconds = int(os.getenv("LIVE_SYNC_SECONDS", "900"))
+        self.daily_seconds = int(os.getenv("DAILY_SYNC_SECONDS", "86400"))
+        if min(self.live_seconds, self.daily_seconds, self.collector.window) <= 0:
+            raise ValueError("Sync intervals and history window must be positive")
+
+    def start(self):
+        for target in (self.collect_loop, self.backup_loop):
+            threading.Thread(target=target, daemon=True).start()
+
+    def queue(self, db, kind, owner, target):
+        now = int(time.time())
+        encoded = json.dumps(target, sort_keys=True)
+        with self.jobs_lock:
+            existing = db.execute("""
+                SELECT id FROM jobs WHERE kind=? AND target::VARCHAR=?
+                AND state IN ('queued', 'running')
+            """, [kind, encoded]).fetchone()
+            if kind == "refetch":
+                accepted = db.execute("""
+                    SELECT count(*) FROM refetch_requests WHERE owner=? AND created>?
+                """, [owner, now - 60]).fetchone()[0]
+                if accepted >= 2:
+                    abort(429, "Two refetches per user per rolling minute")
+                db.execute("INSERT INTO refetch_requests VALUES (?, ?)", [owner, now])
+                db.execute("DELETE FROM refetch_requests WHERE created<=?", [now - 60])
+            if existing:
+                return existing[0]
+            job_id = uuid4().hex
+            db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, 'queued', NULL)",
+                       [job_id, kind, owner, encoded, now])
+        self.wake.set()
+        return job_id
+
+    def take(self, db, kind):
+        with self.jobs_lock:
+            job = db.execute("""
+                SELECT id, target FROM jobs WHERE kind=? AND state='queued'
+                ORDER BY created, id LIMIT 1
+            """, [kind]).fetchone()
+            if job:
+                db.execute("UPDATE jobs SET state='running' WHERE id=?", [job[0]])
+        return job
+
+    @staticmethod
+    def finish(db, job, state, detail=None):
+        db.execute("UPDATE jobs SET state=?, detail=? WHERE id=?", [state, detail, job])
+
+    def backup_loop(self):
+        with self.db.cursor() as db:
+            while True:
+                job = self.take(db, "backup")
+                if not job:
+                    time.sleep(1)
+                    continue
+                try:
+                    self.finish(db, job[0], "completed", store.backup(db))
+                except Exception:
+                    LOG.exception("Backup failed")
+                    self.finish(db, job[0], "failed", "See service logs")
+
+    def collect_loop(self):
+        live_due = daily_due = 0
+        live = reports = active = None
+        with self.db.cursor() as db:
+            while True:
+                now = time.time()
+                if now >= daily_due:
+                    try:
+                        self.collector.inventory(db)
+                    except Exception:
+                        LOG.exception("Inventory sync failed")
+                        daily_due = now + min(self.daily_seconds, self.live_seconds)
+                    else:
+                        reports = self.collector.sync(db, reports=True)
+                        daily_due = (now // self.daily_seconds + 1) * self.daily_seconds
+                if live is None and now >= live_due:
+                    live = self.collector.sync(db)
+                    live_due = (now // self.live_seconds + 1) * self.live_seconds
+                if live is not None:
+                    live = self.step(live, "Live sync")
+                    continue
+                if reports is not None:
+                    reports = self.step(reports, "Historical reports")
+                    continue
+                if active is None:
+                    job = self.take(db, "refetch")
+                    if job:
+                        target = json.loads(job[1])
+                        bounds = target.get("bounds")
+                        active = (job[0], self.collector.sync(db, target["station"],
+                                                             bounds, latest=bounds is None))
+                if active is not None:
+                    job_id, steps = active
+                    try:
+                        next(steps)
+                    except StopIteration:
+                        self.finish(db, job_id, "completed")
+                        active = None
+                    except Exception:
+                        LOG.exception("Refetch failed")
+                        self.finish(db, job_id, "failed", "See service logs")
+                        active = None
+                    continue
+                self.wake.wait(min(1, max(0, min(live_due, daily_due) - time.time())))
+                self.wake.clear()
+
+    @staticmethod
+    def step(iteration, description):
+        try:
+            next(iteration)
+        except StopIteration:
+            return None
+        except Exception:
+            LOG.exception("%s failed", description)
+            return None
+        return iteration
+
+
+def create_app(service=None, start=True):
+    service = service or Service()
+    app = Flask(__name__)
+    app.secret_key = os.getenv("SESSION_SECRET") or secrets.token_hex(32)
+    app.config.update(SESSION_COOKIE_SAMESITE="Strict",
+                      SESSION_COOKIE_SECURE=os.getenv("SECURE_COOKIES") == "1")
+
+    def database():
+        if "db" not in g:
+            g.db = service.db.cursor()
+        return g.db
+
+    @app.teardown_appcontext
+    def close(_error):
+        if "db" in g:
+            g.db.close()
+
+    def access(flag=None):
+        user = database().execute("SELECT can_read, can_refetch FROM users WHERE name=?",
+                                  [session.get("user")]).fetchone()
+        if user is None:
+            abort(401)
+        if flag is not None and not user[flag]:
+            abort(403)
+        return user
+
+    def backup_access():
+        path = Path(os.getenv("BACKUP_TOKEN_FILE", "/run/secrets/backup_token"))
+        expected = path.read_text().strip() if path.is_file() else ""
+        if not expected or not secrets.compare_digest(
+            request.headers.get("Authorization", "").encode(), f"Bearer {expected}".encode()
+        ):
+            abort(401)
+
+    @app.get("/")
+    def index():
+        return render_template("index.html")
+
+    @app.post("/api/login")
+    def login():
+        body = request.get_json()
+        if not isinstance(body, dict) or not all(isinstance(body.get(key), str)
+                                                 for key in ("user", "password")):
+            abort(400)
+        user = database().execute("SELECT password FROM users WHERE name=?",
+                                  [body["user"]]).fetchone()
+        if not user or not check_password_hash(user[0], body["password"]):
+            abort(401)
+        session.clear()
+        session["user"] = body["user"]
+        return {"ok": True}
+
+    @app.post("/api/logout")
+    def logout():
+        request.get_json()
+        session.clear()
+        return {"ok": True}
+
+    @app.get("/api/stations")
+    def stations():
+        flags = access()
+        return {"can_read": flags[0], "can_refetch": flags[1],
+                "stations": [{"id": item[0], "name": item[1], "zone": item[2]} for item in
+                             database().execute("SELECT id, name, zone FROM stations ORDER BY name").fetchall()]
+                if any(flags) else []}
+
+    def station_zone(station):
+        row = database().execute("SELECT zone FROM stations WHERE id=?", [station]).fetchone()
+        if row is None:
+            abort(404)
+        return row[0]
+
+    def bounds(start, end, zone):
+        try:
+            first, last = stamp(start, zone), stamp(end, zone)
+            if first >= last:
+                raise ValueError
+            return [first, last]
+        except (ValueError, TypeError, OverflowError):
+            abort(400, "Provide a start and end with end later than start")
+
+    @app.get("/api/stations/<int:station>/power")
+    def power(station):
+        access(0)
+        zone = station_zone(station)
+        today = datetime.now(ZoneInfo(zone)).date()
+        start, end = bounds(request.args.get("start", today.isoformat()),
+                            request.args.get("end", (today + timedelta(days=1)).isoformat()), zone)
+        width = max(1, (end - start + 1499) // 1500)
+        rows = database().execute("""
+            SELECT min(stamp), avg(production), avg(consumption) FROM power
+            WHERE station=? AND stamp>=? AND stamp<? GROUP BY (stamp-?) // ? ORDER BY 1
+        """, [station, start, end, start, width]).fetchall()
+        checkpoint = database().execute("SELECT fetched_at, through FROM coverage WHERE endpoint=? AND scope=?",
+                                        [POWER, str(station)]).fetchone()
+        return {"zone": zone, "start": start, "end": end, "bucket_seconds": width,
+                "points": rows, "fetched_at": checkpoint[0] if checkpoint else None,
+                "covered_through": checkpoint[1] if checkpoint else None}
+
+    @app.get("/api/archive")
+    def raw_archive():
+        access(0)
+        args = request.args
+        rows = database().execute("""
+            SELECT digest, endpoint, scope, request, payload, fetched_at FROM archive
+            WHERE (? IS NULL OR endpoint=?) AND (? IS NULL OR scope=?) AND digest>?
+            ORDER BY digest LIMIT 100
+        """, [args.get("endpoint"), args.get("endpoint"), args.get("scope"),
+              args.get("scope"), args.get("after", "")]).fetchall()
+        return jsonify([dict(digest=row[0], endpoint=row[1], scope=row[2],
+                             request=json.loads(row[3]), payload=json.loads(row[4]),
+                             fetched_at=row[5]) for row in rows])
+
+    @app.post("/api/stations/<int:station>/refetch")
+    def refetch(station):
+        access(1)
+        zone = station_zone(station)
+        body = request.get_json()
+        if not isinstance(body, dict):
+            abort(400)
+        interval = bounds(body.get("start"), body.get("end"), zone) if body else None
+        job_id = service.queue(database(), "refetch", session["user"],
+                               {"station": station, "bounds": interval})
+        return {"id": job_id}, 202
+
+    @app.get("/api/jobs/<job_id>")
+    def job(job_id):
+        row = database().execute("SELECT kind, state, detail FROM jobs WHERE id=?", [job_id]).fetchone()
+        if row is None:
+            abort(404)
+        if row[0] == "backup":
+            backup_access()
+        else:
+            access(1)
+        return {"state": row[1], "detail": row[2]}
+
+    @app.post("/internal/backup")
+    def queue_backup():
+        backup_access()
+        return {"id": service.queue(database(), "backup", "cron", {})}, 202
+
+    @app.errorhandler(400)
+    @app.errorhandler(401)
+    @app.errorhandler(403)
+    @app.errorhandler(404)
+    @app.errorhandler(429)
+    def http_error(error):
+        return {"error": error.description}, error.code
+
+    if start:
+        service.start()
+    return app

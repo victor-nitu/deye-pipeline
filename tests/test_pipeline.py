@@ -1,0 +1,197 @@
+import threading
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import duckdb
+from werkzeug.security import generate_password_hash
+
+from pipeline import store
+from pipeline.collector import Collector, POWER
+from pipeline.web import Service, create_app
+
+
+class DeyeFixture:
+    def __init__(self):
+        self.calls = []
+        self.failure = None
+
+    def fetch(self, endpoint, body):
+        self.calls.append((endpoint, body))
+        if self.failure == (endpoint, body.get("page")):
+            raise RuntimeError("Simulated upstream failure")
+        items = {
+            "station/list": {"stationList": [{"id": 7, "name": "Roof"}], "total": 1},
+            "station/detail": {"region": {"timezone": "Europe/Bucharest"},
+                               "startOperatingTime": "2026-12-01T00:00:00"},
+            "station/device": {"deviceListItems": [{"deviceSn": "example", "deviceType": "INVERTER"}],
+                               "total": 1},
+            "device/measurePoints": {"measurePoints": ["SOC"]},
+            "device/historyRaw": {"dataList": [{"time": body.get("startTimestamp"),
+                                               "itemList": [{"SOC": "42"}]}]},
+            "station/alertList": {"stationAlertItems": [], "total": 0},
+            "device/alertList": {"alertList": [], "total": 0},
+            POWER: {"stationDataItems": [{
+                "timeStamp": body.get("startTimestamp"),
+                "generationPower": 1500, "consumptionPower": 2500,
+            }]},
+        }
+        return {"success": True, **items.get(endpoint, {})}
+
+
+class PipelineTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        home = Path(self.temp.name)
+        self.db_path = home / "live.duckdb"
+        self.backup_path = home / "backups"
+        self.db = duckdb.connect(str(self.db_path))
+        self.addCleanup(self.db.close)
+        self.db.execute(store.SCHEMA)
+        self.source = DeyeFixture()
+        self.collector = Collector(self.source)
+        self.collector.inventory(self.db)
+
+    def test_collection_checkpoints_and_private_chart(self):
+        first = self.db.execute("SELECT first_stamp FROM stations").fetchone()[0]
+        request = {"stationId": 7}
+        arguments = (self.db, POWER, "7", request)
+        list(self.collector.intervals(*arguments, first, first + 3600, "Europe/Bucharest",
+                                      field="stationDataItems"))
+        list(self.collector.intervals(*arguments, first, first + 5400, "Europe/Bucharest",
+                                      field="stationDataItems"))
+        self.assertEqual(self.source.calls[-1][1]["startTimestamp"], first + 3000)
+        self.assertEqual(self.db.execute("SELECT through FROM coverage").fetchone()[0],
+                         first + 5400)
+        self.assertEqual(self.db.execute("SELECT production, consumption FROM power LIMIT 1")
+                         .fetchone(), (1.5, 2.5))
+
+        service = Service.__new__(Service)
+        service.db = self.db
+        service.jobs_lock = threading.Lock()
+        service.wake = threading.Event()
+        client = create_app(service, start=False).test_client()
+        self.assertEqual(client.get("/api/archive").status_code, 401)
+        for username, can_refetch in (("reader", False), ("alice", True), ("bob", True)):
+            self.db.execute("INSERT INTO users VALUES (?, ?, true, ?)",
+                            [username, generate_password_hash("test password"), can_refetch])
+
+        def login(name):
+            self.assertEqual(client.post("/api/login", json={"user": name, "password": "test password"})
+                             .status_code, 200)
+
+        def refetch():
+            return client.post("/api/stations/7/refetch", json={})
+
+        login("reader")
+        source_count = len(self.source.calls)
+        chart = client.get(f"/api/stations/7/power?start={first}&end={first + 5400}")
+        self.assertEqual(chart.json["points"][0], [first, 1.5, 2.5])
+        self.assertGreater(len(client.get("/api/archive").json), 0)
+        self.assertEqual(len(self.source.calls), source_count)
+        self.assertEqual(refetch().status_code, 403)
+
+        login("alice")
+        first_job = refetch().json["id"]
+        self.assertEqual(refetch().json["id"], first_job)
+        self.assertEqual(refetch().status_code, 429)
+        login("bob")
+        self.assertEqual(refetch().json["id"], first_job)
+
+    def test_page_failure_keeps_checkpoint_unadvanced(self):
+        original = self.source.fetch
+
+        def multi_page(endpoint, body):
+            if endpoint == "station/alertList" and body["page"] == 1:
+                return {"stationAlertItems": [{"id": 1}], "total": 2}
+            return original(endpoint, body)
+
+        self.source.fetch = multi_page
+        self.source.failure = ("station/alertList", 2)
+        with self.assertRaises(RuntimeError):
+            self.collector.collect(self.db, "station/alertList", "7", {}, "stationAlertItems",
+                                   paginated=True, through=60)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM coverage").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM archive WHERE endpoint=?",
+                                        ["station/alertList"]).fetchone()[0], 0)
+
+    def test_scheduled_collection_archives_all_monitoring_streams(self):
+        first = self.db.execute("SELECT first_stamp FROM stations").fetchone()[0]
+        with patch("pipeline.collector.time.time", return_value=first + 90000):
+            list(self.collector.sync(self.db))
+            list(self.collector.sync(self.db, reports=True))
+        endpoints = {row[0] for row in self.db.execute("SELECT DISTINCT endpoint FROM archive").fetchall()}
+        self.assertEqual(endpoints, {
+            "station/list", "station/detail", "station/device", "device/measurePoints",
+            "station/latest", "device/latest", POWER, "device/historyRaw",
+            "station/alertList", "device/alertList", "station/history", "device/history",
+        })
+        self.assertEqual(self.db.execute("SELECT through FROM coverage WHERE endpoint='device/historyRaw'")
+                         .fetchone()[0], first + 90000)
+
+    def test_backup_restore_preserves_checkpoints_and_quarantines(self):
+        self.db.execute("INSERT INTO coverage VALUES ('test', '7', 123, 123)")
+        with patch.object(store, "DB", self.db_path), patch.object(store, "BACKUPS", self.backup_path):
+            with self.db.cursor() as cursor:
+                filename = store.backup(cursor)
+            self.db.execute("UPDATE coverage SET through=456")
+            self.db.close()
+            quarantine = store.restore(self.backup_path / filename)
+            with duckdb.connect(str(self.db_path)) as restored:
+                self.assertEqual(restored.execute("SELECT through FROM coverage").fetchone()[0], 123)
+            with duckdb.connect(str(quarantine / self.db_path.name)) as quarantined:
+                self.assertEqual(quarantined.execute("SELECT through FROM coverage").fetchone()[0], 456)
+
+    def test_backup_request_returns_while_verification_runs(self):
+        service = Service.__new__(Service)
+        service.db = self.db
+        service.jobs_lock = threading.Lock()
+        service.wake = threading.Event()
+        token = Path(self.temp.name) / "backup-token"
+        token.write_text("test-token")
+        verify_started = threading.Event()
+        release_verification = threading.Event()
+        verified = store.verify
+
+        def delayed_verify(path):
+            verify_started.set()
+            if not release_verification.wait(5):
+                raise RuntimeError("Backup verification was not released")
+            return verified(path)
+
+        with patch.dict("os.environ", {"BACKUP_TOKEN_FILE": str(token)}), \
+                patch.object(store, "BACKUPS", self.backup_path), \
+                patch.object(store, "verify", delayed_verify):
+            app = create_app(service, start=False)
+            client = app.test_client()
+            self.assertEqual(client.post("/internal/backup").status_code, 401)
+            headers = {"Authorization": "Bearer test-token"}
+            response = client.post("/internal/backup", headers=headers)
+            self.assertEqual(response.status_code, 202)
+            job_id = response.json["id"]
+
+            def worker():
+                with self.db.cursor() as cursor:
+                    job = service.take(cursor, "backup")
+                    service.finish(cursor, job[0], "completed", store.backup(cursor))
+
+            thread = threading.Thread(target=worker)
+            thread.start()
+            try:
+                self.assertTrue(verify_started.wait(5))
+                self.assertEqual(client.get(f"/api/jobs/{job_id}", headers=headers).json["state"],
+                                 "running")
+                self.db.execute("INSERT INTO coverage VALUES ('test', '7', 123, 123)")
+            finally:
+                release_verification.set()
+                thread.join(5)
+            status = client.get(f"/api/jobs/{job_id}", headers=headers).json
+            self.assertEqual(status["state"], "completed")
+            with duckdb.connect(str(self.backup_path / status["detail"]), read_only=True) as snapshot:
+                self.assertEqual(snapshot.execute("SELECT count(*) FROM coverage").fetchone()[0], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

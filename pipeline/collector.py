@@ -1,0 +1,237 @@
+"""Inventory discovery and checkpointed collection."""
+import json
+import logging
+import os
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from .store import archive, transaction
+
+POWER = "station/history/power"
+LOG = logging.getLogger(__name__)
+
+
+def stamp(value, zone):
+    if isinstance(value, (int, float)) or str(value).isdigit():
+        number = int(value)
+        return number // 1000 if number >= 100_000_000_000 else number
+    parsed = datetime.fromisoformat(value)
+    return int((parsed if parsed.tzinfo else parsed.replace(tzinfo=ZoneInfo(zone))).timestamp())
+
+
+def local_date(value, zone):
+    return datetime.fromtimestamp(value, ZoneInfo(zone)).date()
+
+
+class Collector:
+    def __init__(self, source):
+        self.source = source
+        self.overlap = int(os.getenv("SYNC_OVERLAP_SECONDS", "600"))
+        self.window = int(os.getenv("HISTORY_WINDOW_SECONDS", "3600"))
+        self.history_start = os.environ.get("HISTORY_START")
+        self.default_zone = os.getenv("STATION_TIMEZONE", "Europe/Bucharest")
+        self.watts_per_unit = float(os.getenv("DEYE_WATTS_PER_POWER_UNIT", "1"))
+
+    def collect(self, db, endpoint, scope, request, field=None, paginated=False,
+                through=None, zone=None):
+        rows = []
+        fetched = int(time.time())
+        pages = []
+        seen = set()
+        page = 1
+        size = 100
+        while True:
+            body = {**request, "page": page, "size": size} if paginated else request
+            payload = self.source.fetch(endpoint, body)
+            pages.append((body, payload))
+            if field:
+                batch = payload.get(field, [])
+                if not isinstance(batch, list):
+                    raise ValueError(f"{endpoint} returned an invalid {field}")
+                rows.extend(batch)
+            total = payload.get("total")
+            if not paginated and field and total is not None and len(rows) < int(total):
+                raise RuntimeError(f"{endpoint} truncated its response; reduce the history window")
+            if not paginated or (total is not None and len(rows) >= int(total)):
+                break
+            if not batch:
+                if total is not None and len(rows) < int(total):
+                    raise RuntimeError(f"{endpoint} returned an incomplete page sequence")
+                break
+            if total is None and len(batch) < size:
+                break
+            fingerprint = json.dumps(batch, sort_keys=True)
+            if fingerprint in seen:
+                raise RuntimeError(f"{endpoint} repeated a page")
+            seen.add(fingerprint)
+            page += 1
+        with transaction(db):
+            for body, payload in pages:
+                archive(db, endpoint, scope, body, payload, fetched)
+            if endpoint == POWER:
+                for row in rows:
+                    timestamp = row.get("timeStamp")
+                    if timestamp is None:
+                        raise ValueError("Station power sample has no timestamp")
+                    production, consumption = (
+                        float(row[key]) * self.watts_per_unit / 1000
+                        if row.get(key) is not None else None
+                        for key in ("generationPower", "consumptionPower")
+                    )
+                    db.execute("INSERT OR REPLACE INTO power VALUES (?, ?, ?, ?)",
+                               [int(scope), stamp(timestamp, zone), production, consumption])
+            if through is not None:
+                db.execute("""
+                    INSERT INTO coverage VALUES (?, ?, ?, ?)
+                    ON CONFLICT (endpoint, scope) DO UPDATE SET
+                    through = greatest(coverage.through, excluded.through),
+                    fetched_at = excluded.fetched_at
+                """, [endpoint, scope, through, fetched])
+            elif "startTimestamp" in request:
+                db.execute("UPDATE coverage SET fetched_at=? WHERE endpoint=? AND scope=?",
+                           [fetched, endpoint, scope])
+        return rows if field else pages[0][1]
+
+    def inventory(self, db):
+        stations = self.collect(db, "station/list", "", {}, "stationList", True)
+        for station in stations:
+            station_id = int(station.get("id") or station["stationId"])
+            scope = str(station_id)
+            request = {"stationId": station_id}
+            detail = self.collect(db, "station/detail", scope, request)
+            info = {**station, **detail}
+            zone = info.get("regionTimezone") or (info.get("region") or {}).get("timezone")
+            try:
+                zone = ZoneInfo(zone or self.default_zone).key
+            except ZoneInfoNotFoundError:
+                zone = ZoneInfo(self.default_zone).key
+            start = self.history_start or info.get("startOperatingTime")
+            if not start:
+                LOG.error("Station %s has no start date. Set HISTORY_START to include it.", scope)
+                continue
+            db.execute("INSERT OR REPLACE INTO stations VALUES (?, ?, ?, ?)",
+                       [station_id, info.get("name") or scope, zone, stamp(start, zone)])
+            devices = self.collect(db, "station/device", scope, {"stationIds": [station_id]},
+                                   "deviceListItems", True)
+            for device in devices:
+                self.discover_device(db, device, station_id)
+        if os.getenv("DEYE_BUSINESS_INVENTORY") == "1":
+            devices = self.collect(db, "device/list", "", {}, "deviceList", True)
+            for device in devices:
+                if db.execute("SELECT 1 FROM devices WHERE serial=? AND kind=?",
+                              [device["deviceSn"], device.get("deviceType") or "INVERTER"]).fetchone():
+                    continue
+                self.discover_device(db, device, None)
+
+    def discover_device(self, db, device, station_id):
+        serial = device["deviceSn"]
+        kind = device.get("deviceType") or "INVERTER"
+        request = {"deviceSn": serial, "deviceType": kind}
+        existing = db.execute("SELECT points FROM devices WHERE serial=? AND kind=?",
+                              [serial, kind]).fetchone()
+        points = existing[0] if existing else "[]"
+        try:
+            metadata = self.collect(db, "device/measurePoints", f"{kind}:{serial}", request)
+            points = json.dumps(metadata["measurePoints"])
+        except (RuntimeError, KeyError):
+            LOG.warning("No measurement-point catalog retrieved for %s", serial, exc_info=True)
+        db.execute("INSERT OR REPLACE INTO devices VALUES (?, ?, ?, ?)",
+                   [serial, kind, station_id, points])
+
+    def intervals(self, db, endpoint, scope, request, first, end, zone, *,
+                  field=None, paginated=False, repair=False):
+        if not repair:
+            checkpoint = db.execute("SELECT through FROM coverage WHERE endpoint=? AND scope=?",
+                                    [endpoint, scope]).fetchone()
+            if checkpoint:
+                first = max(first, checkpoint[0] - self.overlap)
+        while first < end:
+            through = min(first + self.window, end)
+            self.collect(db, endpoint, scope,
+                         {**request, "startTimestamp": first, "endTimestamp": through},
+                         field, paginated, through if not repair else None, zone)
+            first = through
+            yield
+
+    def sync(self, db, station_id=None, interval=None, reports=False, latest=False):
+        stations = db.execute("""
+            SELECT id, zone, first_stamp FROM stations WHERE ? IS NULL OR id=?
+            ORDER BY id
+        """, [station_id, station_id]).fetchall()
+        if station_id is None and self.history_start:
+            stations.append((None, self.default_zone, stamp(self.history_start, self.default_zone)))
+        failures = []
+        for station, zone, first in stations:
+            start, end = interval or (first, int(time.time()))
+            request = {"stationId": station}
+            scope = str(station)
+            streams, snapshots, historical = [], [], []
+            if station is not None:
+                streams = [(POWER, scope, request, "stationDataItems", False),
+                           ("station/alertList", scope, request, "stationAlertItems", True)]
+                snapshots = [("station/latest", scope, request)]
+                historical = [("station/history", scope, request)]
+            devices = db.execute("SELECT serial, kind, points FROM devices WHERE station IS NOT DISTINCT FROM ?",
+                                 [station]).fetchall()
+            by_kind = {}
+            for serial, kind, points in devices:
+                device = {"deviceSn": serial, "deviceType": kind}
+                device_scope = f"{kind}:{serial}"
+                streams.append(("device/alertList", device_scope, device, "alertList", True))
+                if json.loads(points):
+                    measurement_request = {**device, "measurePoints": json.loads(points)}
+                    streams.append(("device/historyRaw", device_scope,
+                                    measurement_request, None, False))
+                    historical.append(("device/history", device_scope, measurement_request))
+                by_kind.setdefault(kind, []).append(serial)
+            for kind, serials in by_kind.items():
+                for offset in range(0, len(serials), 10):
+                    group = serials[offset:offset + 10]
+                    snapshots.append(("device/latest", ",".join(group),
+                                      {"deviceList": group, "deviceType": kind}))
+            if reports or interval:
+                for endpoint, target, body in historical:
+                    try:
+                        yield from self.reports(db, endpoint, target, body, start, end, zone,
+                                                repair=interval is not None)
+                    except Exception:
+                        LOG.exception("Report sync failed for %s (%s)", target, endpoint)
+                        failures.append(endpoint)
+            if reports:
+                continue
+            if interval is None:
+                for endpoint, target, body in snapshots:
+                    try:
+                        self.collect(db, endpoint, target, body)
+                    except Exception:
+                        LOG.exception("Snapshot failed for %s", target)
+                        failures.append(endpoint)
+                    yield
+            if latest:
+                start = max(start, end - self.window)
+            for endpoint, target, body, field, paginate in streams:
+                try:
+                    yield from self.intervals(db, endpoint, target, body, start, end, zone,
+                                              field=field, paginated=paginate,
+                                              repair=latest or interval is not None)
+                except Exception:
+                    LOG.exception("Sync failed for %s (%s)", target, endpoint)
+                    failures.append(endpoint)
+        if failures:
+            raise RuntimeError("Failed streams: " + ", ".join(sorted(set(failures))))
+
+    def reports(self, db, endpoint, scope, request, start, end, zone, *, repair):
+        checkpoint = db.execute("SELECT through FROM coverage WHERE endpoint=? AND scope=?",
+                                [endpoint, scope]).fetchone()
+        day = local_date(checkpoint[0] if checkpoint and not repair else start, zone)
+        today = local_date(time.time(), zone)
+        stop = min(today, local_date(end - 1, zone) + timedelta(days=1))
+        while day < stop:
+            next_day = day + timedelta(days=1)
+            self.collect(db, endpoint, scope,
+                         {**request, "granularity": 1, "startAt": day.isoformat(),
+                          "endAt": day.isoformat()},
+                         through=None if repair else stamp(next_day.isoformat(), zone))
+            day = next_day
+            yield

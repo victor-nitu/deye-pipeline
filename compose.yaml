@@ -1,0 +1,34 @@
+services:
+  pipeline:
+    build: .
+    ports:
+      - "127.0.0.1:${PIPELINE_PORT:-8080}:8080"
+    environment:
+      DEYE_REGION: ${DEYE_REGION:-eu}
+      DEYE_BUSINESS_INVENTORY: ${DEYE_BUSINESS_INVENTORY:-0}
+      HISTORY_START: ${HISTORY_START:-}
+      STATION_TIMEZONE: ${STATION_TIMEZONE:-Europe/Bucharest}
+      LIVE_SYNC_SECONDS: ${LIVE_SYNC_SECONDS:-900}
+      DAILY_SYNC_SECONDS: ${DAILY_SYNC_SECONDS:-86400}
+      SYNC_OVERLAP_SECONDS: ${SYNC_OVERLAP_SECONDS:-600}
+      HISTORY_WINDOW_SECONDS: ${HISTORY_WINDOW_SECONDS:-3600}
+      DEYE_REQUESTS_PER_MINUTE: ${DEYE_REQUESTS_PER_MINUTE:-30}
+      DEYE_WATTS_PER_POWER_UNIT: ${DEYE_WATTS_PER_POWER_UNIT:-1}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      SECURE_COOKIES: ${SECURE_COOKIES:-0}
+    volumes:
+      - data:/data
+      - type: bind
+        source: ${HOST_BACKUP_DIRECTORY:-./backups}
+        target: /backups
+    secrets:
+      - deye
+      - backup_token
+    restart: unless-stopped
+secrets:
+  deye:
+    file: ./secrets/deye.json
+  backup_token:
+    file: ./secrets/backup-token
+volumes:
+  data:
