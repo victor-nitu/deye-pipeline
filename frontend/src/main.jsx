@@ -68,24 +68,29 @@ function Login({ onLogin }) {
   );
 }
 
-function IntervalStats({ stats }) {
+function IntervalStats({ stats, selection, zone, error }) {
   const power = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
   const signedPower = new Intl.NumberFormat(undefined, {
     maximumFractionDigits: 3, signDisplay: "exceptZero",
   });
   const metrics = [
-    ["Average production", stats.average_production],
-    ["Peak production", stats.peak_production],
-    ["Average consumption", stats.average_consumption],
-    ["Peak consumption", stats.peak_consumption],
-    ["Average delta", stats.average_delta, true],
+    ["Average production", stats?.average_production],
+    ["Peak production", stats?.peak_production],
+    ["Average consumption", stats?.average_consumption],
+    ["Peak consumption", stats?.peak_consumption],
+    ["Average delta", stats?.average_delta, true],
   ];
 
   return (
     <Card>
-      <CardHeader><CardTitle><h2>Interval statistics</h2></CardTitle></CardHeader>
+      <CardHeader>
+        <CardTitle><h2>Interval statistics</h2></CardTitle>
+        {selection && <p className="text-sm text-muted-foreground">
+          {selection.map((stamp) => format(stamp, zone, { dateStyle: "medium", timeStyle: "medium" })).join(" – ")}
+        </p>}
+      </CardHeader>
       <CardContent>
-        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+        {stats ? <><dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
           {metrics.map(([label, value, delta]) => (
             <div key={label} className="rounded-lg bg-muted p-3">
               <dt className="text-sm text-muted-foreground">{label}</dt>
@@ -99,7 +104,7 @@ function IntervalStats({ stats }) {
         </dl>
         <p className="mt-3 text-sm text-muted-foreground">
           Average delta uses {stats.paired_readings.toLocaleString()} paired readings.
-        </p>
+        </p></> : <p role="status">{error ?? "Loading selection statistics…"}</p>}
       </CardContent>
     </Card>
   );
@@ -110,6 +115,8 @@ function Dashboard({ permissions, onExpired }) {
   const [range, setRange] = useState(readRange);
   const [edited, setEdited] = useState(null);
   const [series, setSeries] = useState(null);
+  const [selection, setSelection] = useState(null);
+  const [selectionResult, setSelectionResult] = useState(null);
   const [message, setMessage] = useState("");
   const [job, setJob] = useState(null);
   const [revision, setRevision] = useState(0);
@@ -119,6 +126,8 @@ function Dashboard({ permissions, onExpired }) {
   const active = range.day ? dayBounds(range.day) : range.start ? range : today ? dayBounds(today) : {};
   const fields = edited ?? active;
   const displayedDay = range.day ?? (range.start ? range.start.slice(0, 10) : today);
+  const activeSelection = series && selection && selection[0] >= series.start &&
+    selection[1] <= series.end ? selection : null;
 
   useEffect(() => {
     if (!station || !permissions.can_read) return;
@@ -147,6 +156,23 @@ function Dashboard({ permissions, onExpired }) {
   }, [station?.id, permissions.can_read, range, revision, onExpired]);
 
   useEffect(() => {
+    if (!activeSelection) return;
+    const controller = new AbortController();
+    const [start, end] = activeSelection;
+    const query = new URLSearchParams({ start, end });
+    api(`/api/stations/${station.id}/power?${query}`, { signal: controller.signal })
+      .then(({ stats }) => {
+        if (!controller.signal.aborted) setSelectionResult({ interval: activeSelection, stats });
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        if (error.status === 401) onExpired();
+        else setSelectionResult({ interval: activeSelection, error: error.message });
+      });
+    return () => controller.abort();
+  }, [activeSelection, series, station?.id, onExpired]);
+
+  useEffect(() => {
     if (!job?.id || !["queued", "running"].includes(job.state)) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
@@ -169,6 +195,7 @@ function Dashboard({ permissions, onExpired }) {
   }, [job, onExpired]);
 
   function selectRange(next) {
+    setSelection(null);
     setRange(next);
     saveRange(next);
     setEdited(null);
@@ -211,6 +238,7 @@ function Dashboard({ permissions, onExpired }) {
               <Label htmlFor="station">Station</Label>
               <NativeSelect id="station" value={station.id} onChange={(event) => {
                 setEdited(null);
+                setSelection(null);
                 setStationId(event.target.value);
               }}>
                 {permissions.stations.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
@@ -252,7 +280,10 @@ function Dashboard({ permissions, onExpired }) {
             <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-[#bc511f]" />Consumption</span>
           </div>
           {series ? <>
-            <PowerChart key={station.id} series={series} />
+            <p className="mt-2 text-sm text-muted-foreground">
+              Drag across the chart to select an interval. Click to reset.
+            </p>
+            <PowerChart key={station.id} series={series} selection={activeSelection} onSelect={setSelection} />
             <p className="text-sm text-muted-foreground">{series.zone} · Last fetch: {series.fetched_at
               ? format(series.fetched_at, series.zone, { dateStyle: "medium", timeStyle: "short" })
               : "Pending first sync"}</p>
@@ -262,7 +293,11 @@ function Dashboard({ permissions, onExpired }) {
         </CardContent>
       </Card>}
 
-      {permissions.can_read && series?.stats && <IntervalStats stats={series.stats} />}
+      {permissions.can_read && series?.stats && <IntervalStats
+        stats={activeSelection ? selectionResult?.interval === activeSelection
+          ? selectionResult.stats : null : series.stats}
+        error={selectionResult?.interval === activeSelection ? selectionResult?.error : null}
+        selection={activeSelection} zone={series.zone} />}
 
       {permissions.can_refetch && <Card>
         <CardContent className="flex flex-wrap items-center gap-3">

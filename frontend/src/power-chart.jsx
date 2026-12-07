@@ -111,10 +111,12 @@ function powerLabel(value, signed = false) {
   }).format(value) + " kW";
 }
 
-export function PowerChart({ series }) {
+export function PowerChart({ series, selection, onSelect }) {
   const canvas = useRef(null);
+  const gesture = useRef(null);
   const [axis, setAxis] = useState(null);
   const [pointer, setPointer] = useState(null);
+  const [preview, setPreview] = useState(null);
   useLayoutEffect(() => {
     const element = canvas.current;
     const redraw = () => setAxis(draw(element, series));
@@ -127,7 +129,7 @@ export function PowerChart({ series }) {
   let reading;
   let hoverX;
   let hoverY;
-  if (axis && pointer) {
+  if (axis && pointer && !preview) {
     const bounds = canvas.current.getBoundingClientRect();
     hoverX = pointer.x - bounds.left;
     hoverY = pointer.y - bounds.top;
@@ -142,13 +144,61 @@ export function PowerChart({ series }) {
     ? Math.round((production - consumption) * 1000) / 1000 : NaN;
   const deltaColor = delta > 0 ? "text-emerald-300" : delta < 0 ? "text-red-300" : "";
   const tooltipX = reading && hoverX + 225 > axis.right ? hoverX - 220 : hoverX + 12;
+  const highlight = preview ?? selection;
+
+  function timeAt(clientX) {
+    const x = clientX - canvas.current.getBoundingClientRect().left;
+    const fraction = Math.max(0, Math.min(1, (x - axis.left) / (axis.right - axis.left)));
+    return Math.ceil(series.start + fraction * (series.end - series.start));
+  }
+
+  function begin(event) {
+    if (!axis || event.button !== 0 || !event.isPrimary) return;
+    const bounds = canvas.current.getBoundingClientRect();
+    const x = event.clientX - bounds.left;
+    const y = event.clientY - bounds.top;
+    gesture.current = {
+      id: event.pointerId, x: event.clientX, start: timeAt(event.clientX),
+      inPlot: x >= axis.left && x <= axis.right && y >= axis.top && y <= axis.bottom,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function move(event) {
+    const current = gesture.current;
+    if (current?.id === event.pointerId && current.inPlot &&
+        Math.abs(event.clientX - current.x) >= 5) {
+      const end = timeAt(event.clientX);
+      setPreview([Math.min(current.start, end), Math.max(current.start, end)]);
+    }
+    setPointer({ x: event.clientX, y: event.clientY });
+  }
+
+  function cancel() {
+    gesture.current = null;
+    setPreview(null);
+    setPointer(null);
+  }
+
+  function finish(event) {
+    const current = gesture.current;
+    if (current?.id !== event.pointerId) return;
+    const dragged = current.inPlot && Math.abs(event.clientX - current.x) >= 5;
+    const end = dragged ? timeAt(event.clientX) : current.start;
+    cancel();
+    onSelect(end === current.start ? null : [Math.min(current.start, end), Math.max(current.start, end)]);
+  }
 
   return (
     <div className="relative">
-      <canvas ref={canvas} className="block h-86 w-full sm:h-100" role="img"
+      <canvas ref={canvas} className="block h-86 w-full cursor-crosshair touch-pan-y sm:h-100" role="img"
         aria-label="Production and consumption power in kilowatts"
-        onPointerMove={({ clientX, clientY }) => setPointer({ x: clientX, y: clientY })}
-        onPointerLeave={() => setPointer(null)} onPointerCancel={() => setPointer(null)} />
+        onPointerDown={begin} onPointerMove={move} onPointerUp={finish}
+        onPointerLeave={() => setPointer(null)} onPointerCancel={cancel} onLostPointerCapture={cancel} />
+      {axis && highlight && <span aria-hidden="true" data-slot="chart-selection"
+        className="pointer-events-none absolute border-x border-emerald-700/60 bg-emerald-500/15"
+        style={{ left: axis.x(highlight[0]), width: axis.x(highlight[1]) - axis.x(highlight[0]),
+          top: axis.top, height: axis.bottom - axis.top }} />}
       {reading && <>
         <span aria-hidden="true" className="pointer-events-none absolute border-l border-dashed border-emerald-800/60"
           style={{ left: axis.x(stamp), top: axis.top, height: axis.bottom - axis.top }} />
