@@ -1,0 +1,7 @@
+.git
+.agents
+.env
+.venv
+secrets
+backups
+**/__pycache__
