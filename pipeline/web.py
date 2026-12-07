@@ -13,7 +13,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import duckdb
-from flask import Flask, abort, g, jsonify, render_template, request, session
+from flask import Flask, abort, g, jsonify, request, send_from_directory, session
 from werkzeug.security import check_password_hash
 
 from . import store
@@ -177,7 +177,8 @@ def session_secret():
 
 def create_app(service=None, start=True):
     service = service or Service()
-    app = Flask(__name__)
+    frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+    app = Flask(__name__, static_folder=frontend / "assets", static_url_path="/assets")
     app.secret_key = session_secret()
     app.config.update(SESSION_COOKIE_SAMESITE="Strict",
                       SESSION_COOKIE_SECURE=os.getenv("SECURE_COOKIES") == "1")
@@ -211,7 +212,7 @@ def create_app(service=None, start=True):
 
     @app.get("/")
     def index():
-        return render_template("index.html")
+        return send_from_directory(frontend, "index.html")
 
     @app.post("/api/login")
     def login():
