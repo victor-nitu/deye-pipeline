@@ -19,6 +19,7 @@ def main():
     user.add_argument("name")
     user.add_argument("--read", action="store_true")
     user.add_argument("--refetch", action="store_true")
+    user.add_argument("--create-only", action="store_true")
     restore = commands.add_parser("restore")
     restore.add_argument("backup")
     backup = commands.add_parser("backup")
@@ -28,14 +29,19 @@ def main():
     status.add_argument("--url", default="http://127.0.0.1:8080")
     args = parser.parse_args()
     if args.command == "user":
-        password = getpass.getpass("Password: ")
-        if len(password) < 12:
-            parser.error("Use a password of at least 12 characters")
-        if password != getpass.getpass("Confirm password: "):
-            parser.error("Passwords differ")
         store.DB.parent.mkdir(parents=True, exist_ok=True)
         with store.exclusive_owner(), duckdb.connect(str(store.DB)) as db:
             db.execute(store.SCHEMA)
+            if args.create_only and db.execute(
+                "SELECT 1 FROM users WHERE name=?", [args.name]
+            ).fetchone():
+                print("Account already exists")
+                return
+            password = getpass.getpass("Password: ")
+            if len(password) < 12:
+                parser.error("Use a password of at least 12 characters")
+            if password != getpass.getpass("Confirm password: "):
+                parser.error("Passwords differ")
             db.execute("INSERT OR REPLACE INTO users VALUES (?, ?, ?, ?)",
                        [args.name, generate_password_hash(password), args.read, args.refetch])
     elif args.command == "restore":

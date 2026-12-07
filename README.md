@@ -8,6 +8,19 @@ call DeyeCloud.
 
 ## Start locally
 
+With Docker Compose running and Python 3 and curl installed, run:
+
+```sh
+./scripts/setup.sh
+```
+
+The setup wizard prompts for your DeyeCloud region and credentials,
+creates the backup token and a dashboard administrator, and starts the
+stack. It reuses existing credentials and accounts. Keep your DeyeCloud
+developer portal login handy.
+
+### Manual setup
+
 Create `secrets/deye.json` with OpenAPI application credentials and the
 DeyeCloud account that can read the plants:
 
