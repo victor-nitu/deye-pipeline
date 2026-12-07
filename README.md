@@ -128,6 +128,12 @@ The collector resumes from each restored stream's checkpoint at startup.
 
 ## Tests
 
+The dashboard uses React, Vite, Tailwind CSS, and shadcn/ui. Compose builds
+the frontend and Flask serves the compiled assets. To work on the frontend
+with hot reload against a running local Compose stack, run `npm ci` and
+`npm run dev` from `frontend/`. To build without Docker, run `npm run build`
+from the same directory.
+
 ```sh
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
