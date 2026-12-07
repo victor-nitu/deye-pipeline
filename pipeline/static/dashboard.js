@@ -5,8 +5,16 @@ const station = byId("station");
 const start = byId("start");
 const end = byId("end");
 const canvas = byId("power");
+const tooltip = byId("power-tooltip");
+const marker = byId("power-marker");
+const powerLines = [
+  {index: 1, color: "#007a5c"},
+  {index: 2, color: "#b74916"},
+];
+let axis, hoverPointer;
 const message = byId("message");
 let series, permissions, refreshTimer, jobTimer;
+let selectedDay, requestVersion = 0;
 
 async function api(path, body) {
   const options = body === undefined ? {} : {
@@ -28,8 +36,26 @@ function format(seconds, zone, options) {
   return new Intl.DateTimeFormat(undefined, {timeZone: zone, ...options}).format(seconds * 1000);
 }
 
+function dateKey(seconds, zone) {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(seconds * 1000);
+  const part = (type) => parts.find((item) => item.type === type).value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+function shiftDay(day, offset) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
 function draw() {
-  if (!series || canvas.clientWidth === 0) return;
+  axis = undefined;
+  if (!series || canvas.clientWidth === 0) {
+    clearHover();
+    return;
+  }
   const {points, start: first, end: last, zone, bucket_seconds: bucket} = series;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -46,6 +72,7 @@ function draw() {
   const left = 55, right = width - 18, top = 27, bottom = height - 33;
   const x = (stamp) => left + (stamp - first) / (last - first) * (right - left);
   const y = (value) => bottom - (value - min) / (max - min) * (bottom - top);
+  axis = {left, right, top, bottom, x, y};
   context.fillStyle = "#35544a";
   context.fillText("kW", 6, 15);
   for (let tick = 0; tick <= 4; tick++) {
@@ -69,42 +96,156 @@ function draw() {
   if (!values.length) {
     context.fillText("No readings for this interval", left + 10, top + 24);
   }
-  for (const [index, color] of [[1, "#007a5c"], [2, "#b74916"]]) {
-    context.strokeStyle = context.fillStyle = color;
+  for (const line of powerLines) {
+    context.strokeStyle = context.fillStyle = line.color;
     context.lineWidth = 2;
     let previous;
     for (const point of points) {
       const [stamp] = point;
-      const value = point[index];
+      const value = point[line.index];
       if (!Number.isFinite(value)) {
         previous = null;
         continue;
       }
-      context.beginPath();
-      if (previous && stamp - previous[0] <= Math.max(900, 2 * bucket)) {
-        context.moveTo(x(previous[0]), y(previous[index]));
-        context.lineTo(x(stamp), y(value));
+      const sample = {x: x(stamp), y: y(value), stamp};
+      const from = previous && stamp - previous.stamp <= Math.max(900, 2 * bucket)
+        ? previous : sample;
+      if (from !== sample) {
+        context.beginPath();
+        context.moveTo(from.x, from.y);
+        context.lineTo(sample.x, sample.y);
         context.stroke();
       }
-      context.fillRect(x(stamp) - 1, y(value) - 1, 2, 2);
-      previous = point;
+      context.fillRect(sample.x - 1, sample.y - 1, 2, 2);
+      previous = sample;
     }
   }
+  if (hoverPointer) showHover();
 }
+
+function hideHover() {
+  tooltip.hidden = marker.hidden = true;
+}
+
+function clearHover() {
+  hoverPointer = undefined;
+  hideHover();
+}
+
+function nearestAxisReading(y, points, position) {
+  let nearest;
+  let best = Infinity;
+  for (const point of points) {
+    for (const value of [point[1], point[2]]) {
+      if (!Number.isFinite(value)) continue;
+      const distance = Math.abs(y - position(value));
+      if (distance < best) {
+        best = distance;
+        nearest = point;
+      }
+    }
+  }
+  return nearest;
+}
+
+function nearestTimeReading(x, points, position) {
+  let nearest;
+  let best = Infinity;
+  for (const point of points) {
+    if (!Number.isFinite(point[1]) && !Number.isFinite(point[2])) continue;
+    const distance = Math.abs(x - position(point[0]));
+    if (distance < best) {
+      best = distance;
+      nearest = point;
+    }
+  }
+  return nearest;
+}
+
+function powerLabel(value, signed = false) {
+  if (!Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat(undefined, {
+    maximumFractionDigits: 3, signDisplay: signed ? "exceptZero" : "auto",
+  }).format(value) + " kW";
+}
+
+function showHover() {
+  const bounds = canvas.getBoundingClientRect();
+  const x = hoverPointer.clientX - bounds.left;
+  const y = hoverPointer.clientY - bounds.top;
+  if (!axis || x < 0 || x > axis.right || y < axis.top || y > axis.bottom) {
+    hideHover();
+    return;
+  }
+  const reading = x < axis.left
+    ? nearestAxisReading(y, series.points, axis.y)
+    : nearestTimeReading(x, series.points, axis.x);
+  if (!reading) {
+    hideHover();
+    return;
+  }
+  const [stamp, production, consumption] = reading;
+  byId("power-time").textContent = format(stamp, series.zone, {
+    dateStyle: "medium", timeStyle: "medium",
+  });
+  byId("power-production").textContent = `Production · ${powerLabel(production)}`;
+  byId("power-consumption").textContent = `Consumption · ${powerLabel(consumption)}`;
+  const delta = Number.isFinite(production) && Number.isFinite(consumption)
+    ? Math.round((production - consumption) * 1000) / 1000 : NaN;
+  const deltaLabel = byId("power-delta");
+  deltaLabel.textContent = `Delta · ${powerLabel(delta, true)}`;
+  deltaLabel.className = delta > 0 ? "positive" : delta < 0 ? "negative" : "";
+  marker.style.left = `${axis.x(stamp)}px`;
+  marker.style.top = `${axis.top}px`;
+  marker.style.height = `${axis.bottom - axis.top}px`;
+  tooltip.hidden = marker.hidden = false;
+  const anchor = Math.max(x, axis.left);
+  const tooltipX = anchor + 12 + tooltip.offsetWidth <= bounds.width
+    ? anchor + 12 : anchor - tooltip.offsetWidth - 12;
+  tooltip.style.left = `${Math.max(0, tooltipX)}px`;
+  tooltip.style.top = `${Math.max(0, Math.min(y + 12, bounds.height - tooltip.offsetHeight))}px`;
+}
+
+canvas.addEventListener("pointermove", ({clientX, clientY}) => {
+  hoverPointer = {clientX, clientY};
+  showHover();
+});
+canvas.addEventListener("pointerleave", clearHover);
+canvas.addEventListener("pointercancel", clearHover);
 
 async function load() {
   if (!permissions?.can_read || !station.value) return;
   const selected = station.value;
-  const query = start.value && end.value ? new URLSearchParams({start: start.value, end: end.value}) : "";
+  const version = ++requestVersion;
+  const customRange = Boolean(start.value && end.value);
+  const query = selectedDay
+    ? new URLSearchParams({start: selectedDay, end: shiftDay(selectedDay, 1)})
+    : customRange ? new URLSearchParams({start: start.value, end: end.value}) : "";
   const result = await api(`/api/stations/${selected}/power?${query}`);
-  if (selected !== station.value) return;
+  if (version !== requestVersion || selected !== station.value) return;
   series = result;
+  const today = dateKey(Date.now() / 1000, series.zone);
+  const displayedDay = dateKey(series.start, series.zone);
+  byId("chart-day").textContent = customRange
+    ? "Custom interval"
+    : format(series.start, series.zone, {dateStyle: "long"});
+  byId("next-day").disabled = displayedDay >= today;
   const freshness = series.fetched_at
     ? format(series.fetched_at, series.zone, {dateStyle: "medium", timeStyle: "short"})
     : "Pending first sync";
   byId("freshness").textContent = `${series.zone} · Last fetch: ${freshness}`;
   byId("chart").hidden = false;
   draw();
+}
+
+function pageDay(offset) {
+  if (!series) return;
+  const today = dateKey(Date.now() / 1000, series.zone);
+  const target = shiftDay(selectedDay || dateKey(series.start, series.zone), offset);
+  if (target > today) return;
+  selectedDay = target;
+  start.value = end.value = message.textContent = "";
+  load().catch(showError);
 }
 
 async function boot() {
@@ -126,7 +267,13 @@ function showError(error) {
 
 async function refetch(range) {
   if (!station.value) return;
-  const body = range ? {start: start.value, end: end.value} : {};
+  const body = range
+    ? {start: start.value || series?.start, end: end.value || series?.end}
+    : {};
+  if (range && (!body.start || !body.end)) {
+    message.textContent = "Select an interval to repair.";
+    return;
+  }
   const {id} = await api(`/api/stations/${station.value}/refetch`, body);
   clearTimeout(jobTimer);
   const poll = async () => {
@@ -167,10 +314,20 @@ byId("interval").addEventListener("submit", (event) => {
     return;
   }
   message.textContent = "";
+  selectedDay = undefined;
   load().catch(showError);
 });
-station.addEventListener("change", () => load().catch(showError));
+station.addEventListener("change", () => {
+  clearHover();
+  series = undefined;
+  selectedDay = undefined;
+  byId("chart").hidden = true;
+  load().catch(showError);
+});
+byId("previous-day").addEventListener("click", () => pageDay(-1));
+byId("next-day").addEventListener("click", () => pageDay(1));
 byId("today").addEventListener("click", () => {
+  selectedDay = undefined;
   start.value = end.value = message.textContent = "";
   load().catch(showError);
 });

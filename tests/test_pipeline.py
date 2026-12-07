@@ -46,6 +46,9 @@ class PipelineTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         home = Path(self.temp.name)
         self.db_path = home / "live.duckdb"
+        database_path = patch.object(store, "DB", self.db_path)
+        database_path.start()
+        self.addCleanup(database_path.stop)
         self.backup_path = home / "backups"
         self.db = duckdb.connect(str(self.db_path))
         self.addCleanup(self.db.close)
@@ -116,6 +119,19 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM coverage").fetchone()[0], 0)
         self.assertEqual(self.db.execute("SELECT count(*) FROM archive WHERE endpoint=?",
                                         ["station/alertList"]).fetchone()[0], 0)
+
+    def test_login_survives_app_restart_with_the_same_volume(self):
+        service = Service.__new__(Service)
+        service.db = self.db
+        self.db.execute("INSERT INTO users VALUES (?, ?, true, false)",
+                        ["reader", generate_password_hash("test password")])
+        with patch.dict("os.environ", {"SESSION_SECRET": ""}):
+            first = create_app(service, start=False).test_client()
+            login = first.post("/api/login", json={"user": "reader", "password": "test password"})
+            self.assertEqual(login.status_code, 200)
+            restarted = create_app(service, start=False).test_client()
+            restarted.set_cookie("session", first.get_cookie("session").value)
+            self.assertEqual(restarted.get("/api/stations").status_code, 200)
 
     def test_scheduled_collection_archives_all_monitoring_streams(self):
         first = self.db.execute("SELECT first_stamp FROM stations").fetchone()[0]

@@ -41,8 +41,10 @@ Open <http://127.0.0.1:8080>. The graph defaults to today in the selected
 station's time zone. Custom date and time inputs also use that time zone.
 Run the offline `user` command with the service stopped to create or update
 accounts. Supply either or both permission flags to set the account's
-permissions. For remote deployment, place the service behind HTTPS, set
-`SECURE_COOKIES=1` and provide a stable random `SESSION_SECRET`. Keep one
+permissions. Login sessions survive stack restarts using a signing key
+stored on the persistent data volume. Set `SESSION_SECRET` to manage the
+key yourself. Changing the key invalidates existing sessions. For remote
+deployment, place the service behind HTTPS and set `SECURE_COOKIES=1`. Keep one
 service replica as long as it uses the local DuckDB file.
 
 ## Settings

@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import secrets
+import tempfile
 import threading
 import time
 from datetime import datetime, timedelta
@@ -151,10 +152,33 @@ class Service:
         return iteration
 
 
+def session_secret():
+    configured = os.getenv("SESSION_SECRET")
+    if configured:
+        return configured
+    path = store.DB.with_suffix(".session-key")
+    try:
+        return path.read_text().strip()
+    except FileNotFoundError:
+        pass
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as temporary:
+        candidate = Path(temporary.name)
+        try:
+            temporary.write(secrets.token_hex(32) + "\n")
+            temporary.flush()
+            try:
+                os.link(candidate, path)
+            except FileExistsError:
+                pass
+        finally:
+            candidate.unlink()
+    return path.read_text().strip()
+
+
 def create_app(service=None, start=True):
     service = service or Service()
     app = Flask(__name__)
-    app.secret_key = os.getenv("SESSION_SECRET") or secrets.token_hex(32)
+    app.secret_key = session_secret()
     app.config.update(SESSION_COOKIE_SAMESITE="Strict",
                       SESSION_COOKIE_SECURE=os.getenv("SECURE_COOKIES") == "1")
 

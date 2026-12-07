@@ -27,8 +27,22 @@
         <button id="today" type="button" class="secondary">Today</button>
       </form>
       <div id="chart" class="panel" hidden>
+        <nav class="day-pages" aria-label="Chart day">
+          <button id="previous-day" type="button" class="secondary">Previous day</button>
+          <span id="chart-day" aria-live="polite"></span>
+          <button id="next-day" type="button" class="secondary">Next day</button>
+        </nav>
         <div class="legend"><span>Production</span><span>Consumption</span></div>
-        <canvas id="power" role="img" aria-label="Production and consumption power in kilowatts"></canvas>
+        <div class="plot">
+          <canvas id="power" role="img" aria-label="Production and consumption power in kilowatts"></canvas>
+          <span id="power-marker" class="plot-guide" hidden></span>
+          <div id="power-tooltip" class="plot-tooltip" role="tooltip" hidden>
+            <span id="power-time"></span>
+            <span id="power-production"></span>
+            <span id="power-consumption"></span>
+            <strong id="power-delta"></strong>
+          </div>
+        </div>
         <p id="freshness"></p>
       </div>
       <div id="admin" hidden>
