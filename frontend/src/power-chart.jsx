@@ -1,0 +1,167 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { format } from "./dates";
+
+const powerLines = [
+  {index: 1, color: "#087655"},
+  {index: 2, color: "#bc511f"},
+];
+
+function draw(canvas, series) {
+  if (canvas.clientWidth === 0) return null;
+  const {points, start: first, end: last, zone, bucket_seconds: bucket} = series;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const context = canvas.getContext("2d");
+  context.scale(scale, scale);
+  context.font = "12px system-ui";
+  const values = points.flatMap(([, production, consumption]) => [production, consumption])
+    .filter(Number.isFinite);
+  const min = Math.min(0, ...values);
+  const max = Math.max(min + 0.1, ...values);
+  const left = 55, right = width - 18, top = 27, bottom = height - 33;
+  const x = (stamp) => left + (stamp - first) / (last - first) * (right - left);
+  const y = (value) => bottom - (value - min) / (max - min) * (bottom - top);
+  context.fillStyle = "#35544a";
+  context.fillText("kW", 6, 15);
+  for (let tick = 0; tick <= 4; tick++) {
+    const value = min + tick * (max - min) / 4;
+    context.strokeStyle = "#e0e8e3";
+    context.beginPath();
+    context.moveTo(left, y(value));
+    context.lineTo(right, y(value));
+    context.stroke();
+    context.fillText(value.toFixed(max - min < 1 ? 2 : 1), 5, y(value) + 4);
+  }
+  const ticks = width < 525 ? 2 : 4;
+  for (let tick = 0; tick <= ticks; tick++) {
+    const stamp = first + tick * (last - first) / ticks;
+    const options = last - first > 93600
+      ? {month: "short", day: "numeric"} : {hour: "2-digit", minute: "2-digit"};
+    const label = format(stamp, zone, options);
+    context.fillText(label, Math.min(right - context.measureText(label).width,
+                                     Math.max(left, x(stamp) - 25)), height - 9);
+  }
+  if (!values.length) {
+    context.fillText("No readings for this interval", left + 10, top + 24);
+  }
+  for (const line of powerLines) {
+    context.strokeStyle = context.fillStyle = line.color;
+    context.lineWidth = 2;
+    let previous;
+    for (const point of points) {
+      const [stamp] = point;
+      const value = point[line.index];
+      if (!Number.isFinite(value)) {
+        previous = null;
+        continue;
+      }
+      const sample = {x: x(stamp), y: y(value), stamp};
+      const from = previous && stamp - previous.stamp <= Math.max(900, 2 * bucket)
+        ? previous : sample;
+      if (from !== sample) {
+        context.beginPath();
+        context.moveTo(from.x, from.y);
+        context.lineTo(sample.x, sample.y);
+        context.stroke();
+      }
+      context.fillRect(sample.x - 1, sample.y - 1, 2, 2);
+      previous = sample;
+    }
+  }
+  return {left, right, top, bottom, x, y};
+}
+
+function nearestAxisReading(y, points, position) {
+  let nearest;
+  let best = Infinity;
+  for (const point of points) {
+    for (const value of [point[1], point[2]]) {
+      if (!Number.isFinite(value)) continue;
+      const distance = Math.abs(y - position(value));
+      if (distance < best) {
+        best = distance;
+        nearest = point;
+      }
+    }
+  }
+  return nearest;
+}
+
+function nearestTimeReading(x, points, position) {
+  let nearest;
+  let best = Infinity;
+  for (const point of points) {
+    if (!Number.isFinite(point[1]) && !Number.isFinite(point[2])) continue;
+    const distance = Math.abs(x - position(point[0]));
+    if (distance < best) {
+      best = distance;
+      nearest = point;
+    }
+  }
+  return nearest;
+}
+
+function powerLabel(value, signed = false) {
+  if (!Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat(undefined, {
+    maximumFractionDigits: 3, signDisplay: signed ? "exceptZero" : "auto",
+  }).format(value) + " kW";
+}
+
+export function PowerChart({ series }) {
+  const canvas = useRef(null);
+  const [axis, setAxis] = useState(null);
+  const [pointer, setPointer] = useState(null);
+  useLayoutEffect(() => {
+    const element = canvas.current;
+    const redraw = () => setAxis(draw(element, series));
+    const observer = new ResizeObserver(redraw);
+    observer.observe(element);
+    redraw();
+    return () => observer.disconnect();
+  }, [series]);
+
+  let reading;
+  let hoverX;
+  let hoverY;
+  if (axis && pointer) {
+    const bounds = canvas.current.getBoundingClientRect();
+    hoverX = pointer.x - bounds.left;
+    hoverY = pointer.y - bounds.top;
+    if (hoverX >= 0 && hoverX <= axis.right && hoverY >= axis.top && hoverY <= axis.bottom) {
+      reading = hoverX < axis.left
+        ? nearestAxisReading(hoverY, series.points, axis.y)
+        : nearestTimeReading(hoverX, series.points, axis.x);
+    }
+  }
+  const [stamp, production, consumption] = reading ?? [];
+  const delta = Number.isFinite(production) && Number.isFinite(consumption)
+    ? Math.round((production - consumption) * 1000) / 1000 : NaN;
+  const deltaColor = delta > 0 ? "text-emerald-300" : delta < 0 ? "text-red-300" : "";
+  const tooltipX = reading && hoverX + 225 > axis.right ? hoverX - 220 : hoverX + 12;
+
+  return (
+    <div className="relative">
+      <canvas ref={canvas} className="block h-86 w-full sm:h-100" role="img"
+        aria-label="Production and consumption power in kilowatts"
+        onPointerMove={({ clientX, clientY }) => setPointer({ x: clientX, y: clientY })}
+        onPointerLeave={() => setPointer(null)} onPointerCancel={() => setPointer(null)} />
+      {reading && <>
+        <span aria-hidden="true" className="pointer-events-none absolute border-l border-dashed border-emerald-800/60"
+          style={{ left: axis.x(stamp), top: axis.top, height: axis.bottom - axis.top }} />
+        <div role="tooltip" className="pointer-events-none absolute min-w-48 rounded-lg bg-foreground px-3 py-2 text-sm text-background shadow-lg"
+          style={{ left: Math.max(0, tooltipX), top: Math.min(hoverY + 12, axis.bottom - 82) }}>
+          <div className="mb-1 text-xs opacity-80">{format(stamp, series.zone, {
+            dateStyle: "medium", timeStyle: "medium",
+          })}</div>
+          <div>Production · {powerLabel(production)}</div>
+          <div>Consumption · {powerLabel(consumption)}</div>
+          <div className={`mt-1 font-semibold ${deltaColor}`}>Delta · {powerLabel(delta, true)}</div>
+        </div>
+      </>}
+    </div>
+  );
+}
