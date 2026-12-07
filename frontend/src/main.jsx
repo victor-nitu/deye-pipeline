@@ -68,7 +68,7 @@ function Login({ onLogin }) {
   );
 }
 
-function IntervalStats({ stats, selection, zone, error, live, latest }) {
+function IntervalStats({ stats, totals, selection, zone, error, live, latest }) {
   const power = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
   const signedPower = new Intl.NumberFormat(undefined, {
     maximumFractionDigits: 3, signDisplay: "exceptZero",
@@ -114,7 +114,25 @@ function IntervalStats({ stats, selection, zone, error, live, latest }) {
         </dl>
         {!live && <p className="mt-3 text-sm text-muted-foreground">
           Average delta uses {stats.paired_readings.toLocaleString()} paired readings.
-        </p>}</> : <p role="status">{live ? "No readings available yet." : error ?? "Loading selection statistics…"}</p>}
+        </p>}
+        {totals && <>
+          <h3 className="mt-5 text-sm font-semibold">Estimated energy totals</h3>
+          <dl className="mt-2 grid grid-cols-2 gap-4 sm:grid-cols-4">
+            {[["Production", totals.production], ["Consumption", totals.consumption],
+              ["Delta", totals.delta, true], ["Energy bill savings", totals.savings]].map(([label, value, delta]) => (
+              <div key={label} className="rounded-lg bg-muted p-3">
+                <dt className="text-sm text-muted-foreground">{label}</dt>
+                <dd className={`mt-1 text-lg font-semibold tabular-nums ${
+                  delta && value > 0 ? "text-surplus" : delta && value < 0 ? "text-deficit" : ""
+                }`}>{value == null ? "—" : `${(delta ? signedPower : power).format(value)} kWh`}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Savings estimate solar energy used as it was generated. Gaps longer than 15 minutes are excluded.
+          </p>
+        </>}
+        </> : <p role="status">{live ? "No readings available yet." : error ?? "Loading selection statistics…"}</p>}
       </CardContent>
     </Card>
   );
@@ -136,11 +154,13 @@ function Dashboard({ permissions, onExpired, dark }) {
   const station = permissions.stations.find(({ id }) => String(id) === stationId) ?? permissions.stations[0];
   const zone = station?.zone;
   const today = zone && dateKey(Date.now() / 1000, zone);
-  const active = range.month ? monthBounds(range.month)
-    : range.day ? dayBounds(range.day) : range.start ? range : today ? dayBounds(today) : {};
   const liveField = (stamp) => `${dateKey(stamp, zone)}T${new Intl.DateTimeFormat("en-GB", {
     timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).format(stamp * 1000)}`;
+  const active = range.monthToDate && zone
+    ? { start: `${today.slice(0, 7)}-01T00:00`, end: liveField(Math.max(now, Math.floor(Date.now() / 1000))) }
+    : range.month ? monthBounds(range.month)
+    : range.day ? dayBounds(range.day) : range.start ? range : today ? dayBounds(today) : {};
   const shownRange = live && zone
     ? { start: liveField(now - 43200), end: liveField(now + 43200) }
     : active;
@@ -160,7 +180,9 @@ function Dashboard({ permissions, onExpired, dark }) {
       const { signal } = controller;
       const currentTime = Math.floor(Date.now() / 1000);
       const query = live ? new URLSearchParams({ start: currentTime - 43200, end: currentTime + 43200 })
-        : range.month || range.day || range.start ? new URLSearchParams(active) : "";
+        : range.monthToDate ? new URLSearchParams({
+          start: `${dateKey(currentTime, zone).slice(0, 7)}-01T00:00`, end: currentTime + 1,
+        }) : range.month || range.day || range.start ? new URLSearchParams(active) : "";
       const path = `/api/stations/${station.id}`;
       const readCache = async () => {
         const data = await api(`${path}/power?${query}`, { signal });
@@ -206,8 +228,8 @@ function Dashboard({ permissions, onExpired, dark }) {
     const [start, end] = activeSelection;
     const query = new URLSearchParams({ start, end });
     api(`/api/stations/${station.id}/power?${query}`, { signal: controller.signal })
-      .then(({ stats }) => {
-        if (!controller.signal.aborted) setSelectionResult({ interval: activeSelection, stats });
+      .then(({ stats, totals }) => {
+        if (!controller.signal.aborted) setSelectionResult({ interval: activeSelection, stats, totals });
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
@@ -300,6 +322,10 @@ function Dashboard({ permissions, onExpired, dark }) {
             ))}
             {permissions.can_read && <Button type="submit" disabled={live}>Apply</Button>}
             {permissions.can_read && <Button type="button" variant="outline" onClick={() => selectRange({})}>Today</Button>}
+            {permissions.can_read && <Button type="button"
+              variant={!live && range.monthToDate ? "secondary" : "outline"}
+              aria-pressed={Boolean(!live && range.monthToDate)}
+              onClick={() => selectRange({ monthToDate: true })}>Month to date</Button>}
             {permissions.can_read && <Button type="button" variant={live ? "default" : "outline"}
               aria-pressed={live} onClick={() => {
                 setSelection(null);
@@ -317,7 +343,8 @@ function Dashboard({ permissions, onExpired, dark }) {
 
       {permissions.can_read && <Card>
         <CardHeader className="gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
-          <CardTitle><h2>{live ? "Live power" : range.start ? "Custom interval" : displayedDay && format(
+          <CardTitle><h2>{live ? "Live power" : range.monthToDate ? "Month to date"
+            : range.start ? "Custom interval" : displayedDay && format(
             Date.parse(`${displayedDay}T12:00:00Z`) / 1000, "UTC",
             range.month ? { month: "long", year: "numeric" } : { dateStyle: "long" },
           )}</h2></CardTitle>
@@ -368,6 +395,8 @@ function Dashboard({ permissions, onExpired, dark }) {
         stats={activeSelection ? selectionResult?.interval === activeSelection
           ? selectionResult.stats : null : series.stats}
         error={selectionResult?.interval === activeSelection ? selectionResult?.error : null}
+        totals={activeSelection ? selectionResult?.interval === activeSelection
+          ? selectionResult.totals : null : series.totals}
         selection={activeSelection} zone={series.zone} live={live && !activeSelection}
         latest={series.latest} />}
 

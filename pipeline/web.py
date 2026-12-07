@@ -23,6 +23,60 @@ from .source import Source
 LOG = logging.getLogger(__name__)
 
 
+def energy_totals(db, station, start, end):
+    # Interpolate each pair only over its overlap with the requested interval.
+    # Longer gaps are unknown, so they contribute no estimated energy.
+    production, consumption, savings = db.execute("""
+        WITH samples AS (
+            SELECT stamp, production, consumption,
+                   lag(stamp) OVER readings AS previous_stamp,
+                   lag(production) OVER readings AS previous_production,
+                   lag(consumption) OVER readings AS previous_consumption
+            FROM power
+            WHERE station=? AND stamp BETWEEN ? - 900 AND ? + 900
+            WINDOW readings AS (ORDER BY stamp)
+        ), segments AS (
+            SELECT *, greatest(previous_stamp, ?) AS first, least(stamp, ?) AS last
+            FROM samples WHERE stamp - previous_stamp BETWEEN 1 AND 900
+        ), clipped_segments AS (
+            SELECT *, (last - first) / 3600.0 AS hours,
+                   (first + last - 2 * previous_stamp) / (2.0 * (stamp - previous_stamp))
+                       AS midpoint,
+                   (first - previous_stamp) / (stamp - previous_stamp) AS first_fraction,
+                   (last - previous_stamp) / (stamp - previous_stamp) AS last_fraction
+            FROM segments WHERE last > first
+        ), power_segments AS (
+            SELECT hours,
+                   previous_production + (production - previous_production) * midpoint
+                       AS mean_production,
+                   previous_consumption + (consumption - previous_consumption) * midpoint
+                       AS mean_consumption,
+                   previous_production - previous_consumption
+                       + (production - previous_production - consumption + previous_consumption)
+                           * first_fraction AS first_delta,
+                   previous_production - previous_consumption
+                       + (production - previous_production - consumption + previous_consumption)
+                           * last_fraction AS last_delta
+            FROM clipped_segments
+        ), solar_surplus AS (
+            SELECT *, CASE
+                WHEN first_delta <= 0 AND last_delta <= 0 THEN 0
+                WHEN first_delta >= 0 AND last_delta >= 0 THEN (first_delta + last_delta) / 2
+                WHEN first_delta IS NOT NULL AND last_delta IS NOT NULL THEN
+                    pow(greatest(first_delta, last_delta), 2) / (2 * abs(first_delta - last_delta))
+            END AS mean_surplus
+            FROM power_segments
+        )
+        SELECT sum(mean_production * hours), sum(mean_consumption * hours),
+               sum(CASE WHEN mean_surplus IS NOT NULL
+                   THEN greatest(0, mean_production - mean_surplus) * hours END)
+        FROM solar_surplus
+    """, [station, start, end, start, end]).fetchone()
+    return {"production": production, "consumption": consumption, "savings": savings,
+            "delta": production - consumption if production is not None and consumption is not None
+            else None}
+
+
 def available_periods(db, station, start, zone):
     day = datetime.fromtimestamp(start, ZoneInfo(zone)).date()
     month = day.replace(day=1)
@@ -331,6 +385,7 @@ def create_app(service=None, start=True):
                 ORDER BY stamp DESC LIMIT 1
             """, [station, start, end, int(time.time())]).fetchone()
             pagination = available_periods(db, station, start, zone)
+            totals = energy_totals(db, station, start, end)
         checkpoint = database().execute("SELECT fetched_at, through FROM coverage WHERE endpoint=? AND scope=?",
                                         [POWER, str(station)]).fetchone()
         latest_fetch = db.execute("""
@@ -340,7 +395,7 @@ def create_app(service=None, start=True):
                 "points": rows, "stats": dict(zip(
                     ("average_production", "peak_production", "average_consumption",
                      "peak_consumption", "average_delta", "paired_readings"), stats
-                )), "fetched_at": checkpoint[0] if checkpoint else None,
+                )), "totals": totals, "fetched_at": checkpoint[0] if checkpoint else None,
                 "latest_fetched_at": latest_fetch, "pagination": pagination,
                 "latest": dict(zip(("stamp", "production", "consumption", "delta"), latest))
                 if latest else None,

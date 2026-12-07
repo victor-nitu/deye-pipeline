@@ -10,7 +10,7 @@ from werkzeug.security import generate_password_hash
 
 from pipeline import store
 from pipeline.collector import Collector, POWER
-from pipeline.web import Service, create_app
+from pipeline.web import Service, create_app, energy_totals
 
 
 class DeyeFixture:
@@ -128,6 +128,22 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(refetch().status_code, 429)
         login("bob")
         self.assertEqual(refetch().json["id"], first_job)
+
+    def test_energy_totals_clip_segments_and_skip_gaps(self):
+        self.db.executemany("INSERT INTO power VALUES (?, ?, ?, ?)", [
+            (7, 1000, 0, 3), (7, 1600, 6, 3),
+            (7, 2800, 20, 20), (7, 3400, 20, None),
+            (8, 1600, 100, 100),
+        ])
+        self.assertEqual(energy_totals(self.db, 7, 1300, 2800), {
+            "production": 0.375, "consumption": 0.25, "delta": 0.125, "savings": 0.25,
+        })
+        self.assertEqual(energy_totals(self.db, 7, 1700, 2700), {
+            "production": None, "consumption": None, "delta": None, "savings": None,
+        })
+        self.assertIsNone(energy_totals(self.db, 7, 2800, 3400)["delta"])
+        self.assertIsNone(energy_totals(self.db, 7, 2800, 3400)["savings"])
+        self.assertAlmostEqual(energy_totals(self.db, 7, 1000, 1600)["savings"], 0.375)
 
     def test_page_failure_keeps_checkpoint_unadvanced(self):
         original = self.source.fetch

@@ -31,6 +31,7 @@ export function readRange() {
   if (match) {
     try {
       const value = JSON.parse(decodeURIComponent(match.slice(rangeCookie.length + 1)));
+      if (value?.monthToDate === true) return { monthToDate: true };
       if (value?.month && /^\d{4}-\d{2}$/.test(value.month) &&
           shiftMonth(value.month, 0) === value.month) return { month: value.month };
       if (value?.day && /^\d{4}-\d{2}-\d{2}$/.test(value.day) &&
