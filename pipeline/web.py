@@ -265,14 +265,24 @@ def create_app(service=None, start=True):
         start, end = bounds(request.args.get("start", today.isoformat()),
                             request.args.get("end", (today + timedelta(days=1)).isoformat()), zone)
         width = max(1, (end - start + 1499) // 1500)
-        rows = database().execute("""
+        db = database()
+        with store.transaction(db):
+            rows = db.execute("""
             SELECT min(stamp), avg(production), avg(consumption) FROM power
             WHERE station=? AND stamp>=? AND stamp<? GROUP BY (stamp-?) // ? ORDER BY 1
-        """, [station, start, end, start, width]).fetchall()
+            """, [station, start, end, start, width]).fetchall()
+            stats = db.execute("""
+                SELECT avg(production), max(production), avg(consumption), max(consumption),
+                       avg(production - consumption), count(production - consumption)
+                FROM power WHERE station=? AND stamp>=? AND stamp<?
+            """, [station, start, end]).fetchone()
         checkpoint = database().execute("SELECT fetched_at, through FROM coverage WHERE endpoint=? AND scope=?",
                                         [POWER, str(station)]).fetchone()
         return {"zone": zone, "start": start, "end": end, "bucket_seconds": width,
-                "points": rows, "fetched_at": checkpoint[0] if checkpoint else None,
+                "points": rows, "stats": dict(zip(
+                    ("average_production", "peak_production", "average_consumption",
+                     "peak_consumption", "average_delta", "paired_readings"), stats
+                )), "fetched_at": checkpoint[0] if checkpoint else None,
                 "covered_through": checkpoint[1] if checkpoint else None}
 
     @app.get("/api/archive")

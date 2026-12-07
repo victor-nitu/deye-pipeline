@@ -92,6 +92,18 @@ class PipelineTests(unittest.TestCase):
         source_count = len(self.source.calls)
         chart = client.get(f"/api/stations/7/power?start={first}&end={first + 5400}")
         self.assertEqual(chart.json["points"][0], [first, 1.5, 2.5])
+        self.db.executemany("INSERT INTO power VALUES (7, ?, ?, ?)", [
+            (first + 1, 4, 1), (first + 2, None, 8), (first + 5400, 100, 100),
+        ])
+        chart = client.get(f"/api/stations/7/power?start={first}&end={first + 5400}")
+        self.assertEqual(chart.json["stats"], {
+            "average_production": 7 / 3, "peak_production": 4,
+            "average_consumption": 3.5, "peak_consumption": 8,
+            "average_delta": 1 / 3, "paired_readings": 3,
+        })
+        empty = client.get(f"/api/stations/7/power?start={first + 5500}&end={first + 5600}")
+        self.assertIsNone(empty.json["stats"]["peak_production"])
+        self.assertEqual(empty.json["stats"]["paired_readings"], 0)
         self.assertGreater(len(client.get("/api/archive").json), 0)
         self.assertEqual(len(self.source.calls), source_count)
         self.assertEqual(refetch().status_code, 403)

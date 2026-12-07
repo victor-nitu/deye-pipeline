@@ -68,6 +68,43 @@ function Login({ onLogin }) {
   );
 }
 
+function IntervalStats({ stats }) {
+  const power = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
+  const signedPower = new Intl.NumberFormat(undefined, {
+    maximumFractionDigits: 3, signDisplay: "exceptZero",
+  });
+  const metrics = [
+    ["Average production", stats.average_production],
+    ["Peak production", stats.peak_production],
+    ["Average consumption", stats.average_consumption],
+    ["Peak consumption", stats.peak_consumption],
+    ["Average delta", stats.average_delta, true],
+  ];
+
+  return (
+    <Card>
+      <CardHeader><CardTitle><h2>Interval statistics</h2></CardTitle></CardHeader>
+      <CardContent>
+        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          {metrics.map(([label, value, delta]) => (
+            <div key={label} className="rounded-lg bg-muted p-3">
+              <dt className="text-sm text-muted-foreground">{label}</dt>
+              <dd className={`mt-1 text-lg font-semibold tabular-nums ${
+                delta && value > 0 ? "text-emerald-800" : delta && value < 0 ? "text-red-700" : ""
+              }`}>
+                {value == null ? "—" : `${(delta ? signedPower : power).format(value)} kW`}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-3 text-sm text-muted-foreground">
+          Average delta uses {stats.paired_readings.toLocaleString()} paired readings.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
 function Dashboard({ permissions, onExpired }) {
   const [stationId, setStationId] = useState("");
   const [range, setRange] = useState(readRange);
@@ -224,6 +261,8 @@ function Dashboard({ permissions, onExpired }) {
           </p>}
         </CardContent>
       </Card>}
+
+      {permissions.can_read && series?.stats && <IntervalStats stats={series.stats} />}
 
       {permissions.can_refetch && <Card>
         <CardContent className="flex flex-wrap items-center gap-3">
