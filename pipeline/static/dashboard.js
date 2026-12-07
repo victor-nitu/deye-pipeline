@@ -217,7 +217,7 @@ async function load() {
   if (!permissions?.can_read || !station.value) return;
   const selected = station.value;
   const version = ++requestVersion;
-  const customRange = Boolean(start.value && end.value);
+  const customRange = !selectedDay && Boolean(start.value && end.value);
   const query = selectedDay
     ? new URLSearchParams({start: selectedDay, end: shiftDay(selectedDay, 1)})
     : customRange ? new URLSearchParams({start: start.value, end: end.value}) : "";
@@ -243,9 +243,15 @@ function pageDay(offset) {
   const today = dateKey(Date.now() / 1000, series.zone);
   const target = shiftDay(selectedDay || dateKey(series.start, series.zone), offset);
   if (target > today) return;
-  selectedDay = target;
-  start.value = end.value = message.textContent = "";
+  selectDay(target);
   load().catch(showError);
+}
+
+function selectDay(day) {
+  selectedDay = day;
+  start.value = `${day}T00:00`;
+  end.value = `${shiftDay(day, 1)}T00:00`;
+  message.textContent = "";
 }
 
 async function boot() {
@@ -320,6 +326,7 @@ byId("interval").addEventListener("submit", (event) => {
 station.addEventListener("change", () => {
   clearHover();
   series = undefined;
+  if (selectedDay) start.value = end.value = "";
   selectedDay = undefined;
   byId("chart").hidden = true;
   load().catch(showError);
@@ -327,8 +334,12 @@ station.addEventListener("change", () => {
 byId("previous-day").addEventListener("click", () => pageDay(-1));
 byId("next-day").addEventListener("click", () => pageDay(1));
 byId("today").addEventListener("click", () => {
-  selectedDay = undefined;
-  start.value = end.value = message.textContent = "";
+  if (series) {
+    selectDay(dateKey(Date.now() / 1000, series.zone));
+  } else {
+    selectedDay = undefined;
+    start.value = end.value = message.textContent = "";
+  }
   load().catch(showError);
 });
 byId("refresh").addEventListener("click", () => refetch(false).catch(showError));
