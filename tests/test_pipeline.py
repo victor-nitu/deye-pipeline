@@ -1,4 +1,5 @@
 import threading
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -31,6 +32,8 @@ class DeyeFixture:
             "device/historyRaw": {"dataList": [{"time": body.get("startTimestamp"),
                                                "itemList": [{"SOC": "42"}]}]},
             "station/alertList": {"stationAlertItems": [], "total": 0},
+            "station/latest": {"lastUpdateTime": "2026-12-01T10:00:00+02:00",
+                               "generationPower": 2000, "consumptionPower": 750},
             "device/alertList": {"alertList": [], "total": 0},
             POWER: {"stationDataItems": [{
                 "timeStamp": body.get("startTimestamp"),
@@ -131,6 +134,41 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM coverage").fetchone()[0], 0)
         self.assertEqual(self.db.execute("SELECT count(*) FROM archive WHERE endpoint=?",
                                         ["station/alertList"]).fetchone()[0], 0)
+
+    def test_live_refresh_reuses_fresh_cache_and_does_not_consume_refetch_quota(self):
+        service = Service.__new__(Service)
+        service.db = self.db
+        service.jobs_lock = threading.Lock()
+        service.wake = threading.Event()
+        client = create_app(service, start=False).test_client()
+        self.db.execute("INSERT INTO users VALUES (?, ?, true, false)",
+                        ["reader", generate_password_hash("test password")])
+        self.assertEqual(client.post("/api/login", json={"user": "reader", "password": "test password"})
+                         .status_code, 200)
+
+        now = int(time.time())
+        with patch("time.time", return_value=now):
+            requested = client.post("/api/stations/7/live", json={})
+            self.assertEqual(requested.status_code, 202)
+            job_id = requested.json["id"]
+            self.assertEqual(client.post("/api/stations/7/live", json={}).json["id"], job_id)
+            self.assertEqual(service.take(self.db, "live")[0], job_id)
+            self.collector.live_power(self.db, 7)
+            service.finish(self.db, job_id, "completed")
+            self.assertEqual(client.get(f"/api/jobs/{job_id}").json["state"], "completed")
+            self.assertIsNone(client.post("/api/stations/7/live", json={}).json["id"])
+            self.assertEqual(self.db.execute("SELECT production, consumption FROM power")
+                             .fetchone(), (2, 0.75))
+            self.assertEqual(self.db.execute("SELECT count(*) FROM refetch_requests").fetchone()[0], 0)
+        calls = len(self.source.calls)
+        chart = client.get("/api/stations/7/power?start=2026-12-01&end=2026-12-02")
+        self.assertEqual(chart.status_code, 200)
+        self.assertEqual(chart.json["latest"], {
+            "stamp": 1796112000, "production": 2, "consumption": 0.75, "delta": 1.25,
+        })
+        self.assertEqual(len(self.source.calls), calls)
+        with patch("time.time", return_value=now + 60):
+            self.assertNotEqual(client.post("/api/stations/7/live", json={}).json["id"], job_id)
 
     def test_login_survives_app_restart_with_the_same_volume(self):
         service = Service.__new__(Service)

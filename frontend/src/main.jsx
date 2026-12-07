@@ -68,12 +68,16 @@ function Login({ onLogin }) {
   );
 }
 
-function IntervalStats({ stats, selection, zone, error }) {
+function IntervalStats({ stats, selection, zone, error, live, latest }) {
   const power = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
   const signedPower = new Intl.NumberFormat(undefined, {
     maximumFractionDigits: 3, signDisplay: "exceptZero",
   });
-  const metrics = [
+  const metrics = live ? [
+    ["Production", latest?.production],
+    ["Consumption", latest?.consumption],
+    ["Delta", latest?.delta, true],
+  ] : [
     ["Average production", stats?.average_production],
     ["Peak production", stats?.peak_production],
     ["Average consumption", stats?.average_consumption],
@@ -82,15 +86,21 @@ function IntervalStats({ stats, selection, zone, error }) {
   ];
 
   return (
-    <Card>
+    <Card className={live ? "border-production/40 bg-production/5" : undefined}>
       <CardHeader>
-        <CardTitle><h2>Interval statistics</h2></CardTitle>
+        <CardTitle className="flex items-center gap-3">
+          <h2>{live ? "Current readings" : "Interval statistics"}</h2>
+          {live && <span className="rounded-full bg-production/15 px-2 py-1 text-xs text-surplus">Live</span>}
+        </CardTitle>
         {selection && <p className="text-sm text-muted-foreground">
           {selection.map((stamp) => format(stamp, zone, { dateStyle: "medium", timeStyle: "medium" })).join(" – ")}
         </p>}
+        {live && latest && <p className="text-sm text-muted-foreground">
+          Measured {format(latest.stamp, zone, { dateStyle: "medium", timeStyle: "medium" })}
+        </p>}
       </CardHeader>
       <CardContent>
-        {stats ? <><dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+        {(live ? latest : stats) ? <><dl className={`grid grid-cols-2 gap-4 sm:grid-cols-3 ${live ? "" : "lg:grid-cols-5"}`}>
           {metrics.map(([label, value, delta]) => (
             <div key={label} className="rounded-lg bg-muted p-3">
               <dt className="text-sm text-muted-foreground">{label}</dt>
@@ -102,9 +112,9 @@ function IntervalStats({ stats, selection, zone, error }) {
             </div>
           ))}
         </dl>
-        <p className="mt-3 text-sm text-muted-foreground">
+        {!live && <p className="mt-3 text-sm text-muted-foreground">
           Average delta uses {stats.paired_readings.toLocaleString()} paired readings.
-        </p></> : <p role="status">{error ?? "Loading selection statistics…"}</p>}
+        </p>}</> : <p role="status">{live ? "No readings available yet." : error ?? "Loading selection statistics…"}</p>}
       </CardContent>
     </Card>
   );
@@ -115,6 +125,9 @@ function Dashboard({ permissions, onExpired, dark }) {
   const [range, setRange] = useState(readRange);
   const [edited, setEdited] = useState(null);
   const [series, setSeries] = useState(null);
+  const [live, setLive] = useState(false);
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const [liveError, setLiveError] = useState("");
   const [selection, setSelection] = useState(null);
   const [selectionResult, setSelectionResult] = useState(null);
   const [message, setMessage] = useState("");
@@ -124,7 +137,13 @@ function Dashboard({ permissions, onExpired, dark }) {
   const zone = station?.zone;
   const today = zone && dateKey(Date.now() / 1000, zone);
   const active = range.day ? dayBounds(range.day) : range.start ? range : today ? dayBounds(today) : {};
-  const fields = edited ?? active;
+  const liveField = (stamp) => `${dateKey(stamp, zone)}T${new Intl.DateTimeFormat("en-GB", {
+    timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(stamp * 1000)}`;
+  const shownRange = live && zone
+    ? { start: liveField(now - 43200), end: liveField(now + 43200) }
+    : active;
+  const fields = edited ?? shownRange;
   const displayedDay = range.day ?? (range.start ? range.start.slice(0, 10) : today);
   const activeSelection = series && selection && selection[0] >= series.start &&
     selection[1] <= series.end ? selection : null;
@@ -132,28 +151,51 @@ function Dashboard({ permissions, onExpired, dark }) {
   useEffect(() => {
     if (!station || !permissions.can_read) return;
     let controller;
-    const load = async () => {
+    const load = async (refreshLive = false) => {
       controller?.abort();
       controller = new AbortController();
       const { signal } = controller;
-      const query = range.day || range.start ? new URLSearchParams(active) : "";
+      const currentTime = Math.floor(Date.now() / 1000);
+      const query = live ? new URLSearchParams({ start: currentTime - 43200, end: currentTime + 43200 })
+        : range.day || range.start ? new URLSearchParams(active) : "";
+      const path = `/api/stations/${station.id}`;
+      const readCache = async () => {
+        const data = await api(`${path}/power?${query}`, { signal });
+        if (!signal.aborted) {
+          setSeries(data);
+          if (live) setNow(currentTime);
+        }
+      };
       try {
-        const data = await api(`/api/stations/${station.id}/power?${query}`, { signal });
-        if (!signal.aborted) setSeries(data);
+        await readCache();
+        if (!live || !refreshLive || signal.aborted) return;
+        const { id } = await api(`${path}/live`, { body: {}, signal });
+        if (id) {
+          while (!signal.aborted) {
+            const result = await api(`/api/jobs/${id}`, { signal });
+            if (result.state === "failed") throw new Error(result.detail ?? "Live refresh failed.");
+            if (result.state === "completed") break;
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+          if (signal.aborted) return;
+        }
+        await readCache();
+        setLiveError("");
       } catch (error) {
         if (signal.aborted) return;
         if (error.status === 401) onExpired();
+        else if (live) setLiveError(error.message);
         else setMessage(error.message);
       }
     };
     setSeries(null);
-    load();
-    const timer = setInterval(load, 60000);
+    load(live);
+    const timer = setInterval(() => load(live), 60000);
     return () => {
       clearInterval(timer);
       controller?.abort();
     };
-  }, [station?.id, permissions.can_read, range, revision, onExpired]);
+  }, [station?.id, permissions.can_read, range, revision, onExpired, live]);
 
   useEffect(() => {
     if (!activeSelection) return;
@@ -195,6 +237,8 @@ function Dashboard({ permissions, onExpired, dark }) {
   }, [job, onExpired]);
 
   function selectRange(next) {
+    setLive(false);
+    setLiveError("");
     setSelection(null);
     setRange(next);
     saveRange(next);
@@ -247,24 +291,33 @@ function Dashboard({ permissions, onExpired, dark }) {
             {[["start", "From"], ["end", "To"]].map(([key, label]) => (
               <div key={key} className="grid gap-2">
                 <Label htmlFor={key}>{label}</Label>
-                <Input id={key} type="datetime-local" value={fields[key] ?? ""}
+                <Input id={key} type="datetime-local" value={fields[key] ?? ""} readOnly={live}
                   onChange={(event) => setEdited({ ...fields, [key]: event.target.value })} />
               </div>
             ))}
-            {permissions.can_read && <Button type="submit">Apply</Button>}
+            {permissions.can_read && <Button type="submit" disabled={live}>Apply</Button>}
             {permissions.can_read && <Button type="button" variant="outline" onClick={() => selectRange({})}>Today</Button>}
+            {permissions.can_read && <Button type="button" variant={live ? "default" : "outline"}
+              aria-pressed={live} onClick={() => {
+                setSelection(null);
+                setEdited(null);
+                setMessage("");
+                setLiveError("");
+                setLive(!live);
+              }}>Live</Button>}
           </form>
         </CardContent>
       </Card>
 
       {message && <Alert variant="destructive"><AlertDescription>{message}</AlertDescription></Alert>}
+      {live && liveError && <Alert><AlertDescription>{liveError}</AlertDescription></Alert>}
 
       {permissions.can_read && <Card>
         <CardHeader className="gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
-          <CardTitle><h2>{range.start ? "Custom interval" : displayedDay && format(
+          <CardTitle><h2>{live ? "Live power" : range.start ? "Custom interval" : displayedDay && format(
             Date.parse(`${displayedDay}T12:00:00Z`) / 1000, "UTC", { dateStyle: "long" },
           )}</h2></CardTitle>
-          <nav aria-label="Chart day" className="flex flex-wrap gap-2">
+          {!live && <nav aria-label="Chart day" className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={() => selectRange({ day: shiftDay(displayedDay, -1) })}>
               <ArrowLeft /> Previous day
             </Button>
@@ -272,7 +325,7 @@ function Dashboard({ permissions, onExpired, dark }) {
               onClick={() => selectRange({ day: shiftDay(displayedDay, 1) })}>
               Next day <ArrowRight />
             </Button>
-          </nav>
+          </nav>}
         </CardHeader>
         <CardContent>
           <div className="flex flex-wrap gap-4 text-sm">
@@ -284,9 +337,12 @@ function Dashboard({ permissions, onExpired, dark }) {
               Drag across the chart to select an interval. Click to reset.
             </p>
             <PowerChart key={station.id} series={series} selection={activeSelection}
-              onSelect={setSelection} dark={dark} />
-            <p className="text-sm text-muted-foreground">{series.zone} · Last fetch: {series.fetched_at
-              ? format(series.fetched_at, series.zone, { dateStyle: "medium", timeStyle: "short" })
+              onSelect={setSelection} dark={dark} now={live ? now : undefined} />
+            <p className="text-sm text-muted-foreground">{series.zone} · Last fetch: {(
+              live ? series.latest_fetched_at ?? series.fetched_at : series.fetched_at
+            )
+              ? format(live ? series.latest_fetched_at ?? series.fetched_at : series.fetched_at,
+                series.zone, { dateStyle: "medium", timeStyle: "short" })
               : "Pending first sync"}</p>
           </> : <p role="status" className="grid h-86 place-items-center text-sm text-muted-foreground">
             {message ? "Chart data unavailable" : "Loading chart…"}
@@ -298,7 +354,8 @@ function Dashboard({ permissions, onExpired, dark }) {
         stats={activeSelection ? selectionResult?.interval === activeSelection
           ? selectionResult.stats : null : series.stats}
         error={selectionResult?.interval === activeSelection ? selectionResult?.error : null}
-        selection={activeSelection} zone={series.zone} />}
+        selection={activeSelection} zone={series.zone} live={live && !activeSelection}
+        latest={series.latest} />}
 
       {permissions.can_refetch && <Card>
         <CardContent className="flex flex-wrap items-center gap-3">

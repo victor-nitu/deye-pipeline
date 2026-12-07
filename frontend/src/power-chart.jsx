@@ -113,7 +113,7 @@ function powerLabel(value, signed = false) {
   }).format(value) + " kW";
 }
 
-export function PowerChart({ series, selection, onSelect, dark }) {
+export function PowerChart({ series, selection, onSelect, dark, now }) {
   const canvas = useRef(null);
   const gesture = useRef(null);
   const [axis, setAxis] = useState(null);
@@ -201,6 +201,11 @@ export function PowerChart({ series, selection, onSelect, dark }) {
         className="pointer-events-none absolute border-x border-production/60 bg-production/15"
         style={{ left: axis.x(highlight[0]), width: axis.x(highlight[1]) - axis.x(highlight[0]),
           top: axis.top, height: axis.bottom - axis.top }} />}
+      {axis && now >= series.start && now < series.end &&
+        <span data-slot="chart-now" className="pointer-events-none absolute border-l-2 border-production"
+          style={{ left: axis.x(now), top: axis.top, height: axis.bottom - axis.top }}>
+          <span className="absolute left-1 top-0 rounded bg-card px-1 text-xs font-medium text-surplus">Now</span>
+        </span>}
       {reading && <>
         <span aria-hidden="true" className="pointer-events-none absolute border-l border-dashed border-production/60"
           style={{ left: axis.x(stamp), top: axis.top, height: axis.bottom - axis.top }} />

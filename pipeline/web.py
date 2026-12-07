@@ -61,6 +61,21 @@ class Service:
                 db.execute("DELETE FROM refetch_requests WHERE created<=?", [now - 60])
             if existing:
                 return existing[0]
+            if kind == "live":
+                cached = db.execute("""
+                    SELECT 1 FROM archive WHERE endpoint='station/latest' AND scope=?
+                    AND fetched_at>? LIMIT 1
+                """, [str(target["station"]), now - 60]).fetchone()
+                if cached:
+                    return None
+                recent = db.execute("""
+                    SELECT id FROM jobs WHERE kind='live' AND target::VARCHAR=? AND created>?
+                    ORDER BY created DESC LIMIT 1
+                """, [encoded, now - 60]).fetchone()
+                if recent:
+                    return recent[0]
+                db.execute("DELETE FROM jobs WHERE kind='live' AND created<? "
+                           "AND state IN ('completed', 'failed')", [now - 3600])
             job_id = uuid4().hex
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, 'queued', NULL)",
                        [job_id, kind, owner, encoded, now])
@@ -100,6 +115,14 @@ class Service:
         with self.db.cursor() as db:
             while True:
                 now = time.time()
+                job = self.take(db, "live")
+                if job:
+                    try:
+                        self.collector.live_power(db, json.loads(job[1])["station"])
+                        self.finish(db, job[0], "completed")
+                    except Exception:
+                        LOG.exception("Live power refresh failed")
+                        self.finish(db, job[0], "failed", "Live refresh failed. Showing saved readings.")
                 if now >= daily_due:
                     try:
                         self.collector.inventory(db)
@@ -276,13 +299,25 @@ def create_app(service=None, start=True):
                        avg(production - consumption), count(production - consumption)
                 FROM power WHERE station=? AND stamp>=? AND stamp<?
             """, [station, start, end]).fetchone()
+            latest = db.execute("""
+                SELECT stamp, production, consumption, production - consumption
+                FROM power WHERE station=? AND stamp>=? AND stamp<? AND stamp<=?
+                AND (production IS NOT NULL OR consumption IS NOT NULL)
+                ORDER BY stamp DESC LIMIT 1
+            """, [station, start, end, int(time.time())]).fetchone()
         checkpoint = database().execute("SELECT fetched_at, through FROM coverage WHERE endpoint=? AND scope=?",
                                         [POWER, str(station)]).fetchone()
+        latest_fetch = db.execute("""
+            SELECT max(fetched_at) FROM archive WHERE endpoint='station/latest' AND scope=?
+        """, [str(station)]).fetchone()[0]
         return {"zone": zone, "start": start, "end": end, "bucket_seconds": width,
                 "points": rows, "stats": dict(zip(
                     ("average_production", "peak_production", "average_consumption",
                      "peak_consumption", "average_delta", "paired_readings"), stats
                 )), "fetched_at": checkpoint[0] if checkpoint else None,
+                "latest_fetched_at": latest_fetch,
+                "latest": dict(zip(("stamp", "production", "consumption", "delta"), latest))
+                if latest else None,
                 "covered_through": checkpoint[1] if checkpoint else None}
 
     @app.get("/api/archive")
@@ -311,6 +346,14 @@ def create_app(service=None, start=True):
                                {"station": station, "bounds": interval})
         return {"id": job_id}, 202
 
+    @app.post("/api/stations/<int:station>/live")
+    def live_power(station):
+        access(0)
+        station_zone(station)
+        if request.get_json() != {}:
+            abort(400)
+        return {"id": service.queue(database(), "live", session["user"], {"station": station})}, 202
+
     @app.get("/api/jobs/<job_id>")
     def job(job_id):
         row = database().execute("SELECT kind, state, detail FROM jobs WHERE id=?", [job_id]).fetchone()
@@ -318,6 +361,8 @@ def create_app(service=None, start=True):
             abort(404)
         if row[0] == "backup":
             backup_access()
+        elif row[0] == "live":
+            access(0)
         else:
             access(1)
         return {"state": row[1], "detail": row[2]}

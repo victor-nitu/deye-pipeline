@@ -74,13 +74,13 @@ class Collector:
                     timestamp = row.get("timeStamp")
                     if timestamp is None:
                         raise ValueError("Station power sample has no timestamp")
-                    production, consumption = (
-                        float(row[key]) * self.watts_per_unit / 1000
-                        if row.get(key) is not None else None
-                        for key in ("generationPower", "consumptionPower")
-                    )
-                    db.execute("INSERT OR REPLACE INTO power VALUES (?, ?, ?, ?)",
-                               [int(scope), stamp(timestamp, zone), production, consumption])
+                    self.save_power(db, int(scope), stamp(timestamp, zone), row)
+            elif endpoint == "station/latest":
+                latest = pages[0][1]
+                timestamp = latest.get("lastUpdateTime")
+                if timestamp is not None and any(latest.get(key) is not None for key in
+                                                 ("generationPower", "consumptionPower")):
+                    self.save_power(db, int(scope), stamp(timestamp, zone), latest)
             if through is not None:
                 db.execute("""
                     INSERT INTO coverage VALUES (?, ?, ?, ?)
@@ -92,6 +92,23 @@ class Collector:
                 db.execute("UPDATE coverage SET fetched_at=? WHERE endpoint=? AND scope=?",
                            [fetched, endpoint, scope])
         return rows if field else pages[0][1]
+
+    def save_power(self, db, station, timestamp, row):
+        production, consumption = (
+            float(row[key]) * self.watts_per_unit / 1000
+            if row.get(key) is not None else None
+            for key in ("generationPower", "consumptionPower")
+        )
+        db.execute("""
+            INSERT INTO power VALUES (?, ?, ?, ?)
+            ON CONFLICT (station, stamp) DO UPDATE SET
+                production = coalesce(excluded.production, power.production),
+                consumption = coalesce(excluded.consumption, power.consumption)
+        """, [station, timestamp, production, consumption])
+
+    def live_power(self, db, station):
+        zone = db.execute("SELECT zone FROM stations WHERE id=?", [station]).fetchone()[0]
+        self.collect(db, "station/latest", str(station), {"stationId": station}, zone=zone)
 
     def inventory(self, db):
         stations = self.collect(db, "station/list", "", {}, "stationList", True)
@@ -203,7 +220,7 @@ class Collector:
             if interval is None:
                 for endpoint, target, body in snapshots:
                     try:
-                        self.collect(db, endpoint, target, body)
+                        self.collect(db, endpoint, target, body, zone=zone)
                     except Exception:
                         LOG.exception("Snapshot failed for %s", target)
                         failures.append(endpoint)
