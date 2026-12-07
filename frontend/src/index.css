@@ -1,22 +1,82 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
-  --color-background: #f3f6f3;
-  --color-foreground: #182b25;
-  --color-card: #ffffff;
-  --color-card-foreground: #182b25;
-  --color-primary: #176448;
-  --color-primary-foreground: #ffffff;
-  --color-secondary: #e8f0ea;
-  --color-secondary-foreground: #173c2e;
-  --color-accent: #e8f0ea;
-  --color-accent-foreground: #173c2e;
-  --color-muted: #edf2ee;
-  --color-muted-foreground: #52665c;
-  --color-border: #d7e2da;
-  --color-input: #bdcec3;
-  --color-ring: #348263;
-  --color-destructive: #a72234;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-production: var(--production);
+  --color-consumption: var(--consumption);
+  --color-surplus: var(--surplus);
+  --color-deficit: var(--deficit);
+  --color-tooltip: var(--tooltip);
+  --color-tooltip-foreground: var(--tooltip-foreground);
+}
+
+:root {
+  color-scheme: light;
+  --background: #f3f6f3;
+  --foreground: #182b25;
+  --card: #ffffff;
+  --card-foreground: #182b25;
+  --primary: #176448;
+  --primary-foreground: #ffffff;
+  --secondary: #e8f0ea;
+  --secondary-foreground: #173c2e;
+  --accent: #e8f0ea;
+  --accent-foreground: #173c2e;
+  --muted: #edf2ee;
+  --muted-foreground: #52665c;
+  --border: #d7e2da;
+  --input: #bdcec3;
+  --ring: #348263;
+  --destructive: #a72234;
+  --production: #087655;
+  --consumption: #bc511f;
+  --surplus: #166044;
+  --deficit: #9d2637;
+  --tooltip: #182b25;
+  --tooltip-foreground: #f3f6f3;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --background: #111c18;
+  --foreground: #e3efe8;
+  --card: #192923;
+  --card-foreground: #e3efe8;
+  --primary: #75d3ae;
+  --primary-foreground: #102a20;
+  --secondary: #253a31;
+  --secondary-foreground: #d4e9dc;
+  --accent: #293f35;
+  --accent-foreground: #e3efe8;
+  --muted: #21332a;
+  --muted-foreground: #a7bdb0;
+  --border: #355045;
+  --input: #496658;
+  --ring: #75d3ae;
+  --destructive: #ff929e;
+  --production: #78dfb3;
+  --consumption: #ffc08e;
+  --surplus: #83e6b5;
+  --deficit: #ff9a94;
+  --tooltip: #0d1914;
+  --tooltip-foreground: #e3efe8;
 }
 
 @layer base {

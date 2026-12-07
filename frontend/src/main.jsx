@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ArrowLeft, ArrowRight, LogOut, Sun } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -95,7 +95,7 @@ function IntervalStats({ stats, selection, zone, error }) {
             <div key={label} className="rounded-lg bg-muted p-3">
               <dt className="text-sm text-muted-foreground">{label}</dt>
               <dd className={`mt-1 text-lg font-semibold tabular-nums ${
-                delta && value > 0 ? "text-emerald-800" : delta && value < 0 ? "text-red-700" : ""
+                delta && value > 0 ? "text-surplus" : delta && value < 0 ? "text-deficit" : ""
               }`}>
                 {value == null ? "—" : `${(delta ? signedPower : power).format(value)} kW`}
               </dd>
@@ -110,7 +110,7 @@ function IntervalStats({ stats, selection, zone, error }) {
   );
 }
 
-function Dashboard({ permissions, onExpired }) {
+function Dashboard({ permissions, onExpired, dark }) {
   const [stationId, setStationId] = useState("");
   const [range, setRange] = useState(readRange);
   const [edited, setEdited] = useState(null);
@@ -276,14 +276,15 @@ function Dashboard({ permissions, onExpired }) {
         </CardHeader>
         <CardContent>
           <div className="flex flex-wrap gap-4 text-sm">
-            <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-[#087655]" />Production</span>
-            <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-[#bc511f]" />Consumption</span>
+            <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-production" />Production</span>
+            <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-consumption" />Consumption</span>
           </div>
           {series ? <>
             <p className="mt-2 text-sm text-muted-foreground">
               Drag across the chart to select an interval. Click to reset.
             </p>
-            <PowerChart key={station.id} series={series} selection={activeSelection} onSelect={setSelection} />
+            <PowerChart key={station.id} series={series} selection={activeSelection}
+              onSelect={setSelection} dark={dark} />
             <p className="text-sm text-muted-foreground">{series.zone} · Last fetch: {series.fetched_at
               ? format(series.fetched_at, series.zone, { dateStyle: "medium", timeStyle: "short" })
               : "Pending first sync"}</p>
@@ -315,8 +316,25 @@ function Dashboard({ permissions, onExpired }) {
 function App() {
   const [session, setSession] = useState(undefined);
   const [error, setError] = useState("");
+  const [theme, setTheme] = useState(() => {
+    const saved = localStorage.getItem("deye-theme");
+    return saved === "light" || saved === "dark" ? saved : "system";
+  });
+  const [dark, setDark] = useState(false);
   const onExpired = useCallback(() => setSession(null), []);
   const openSession = async () => setSession(await api("/api/stations"));
+
+  useLayoutEffect(() => {
+    const system = window.matchMedia("(prefers-color-scheme: dark)");
+    function applyTheme() {
+      const enabled = theme === "dark" || (theme === "system" && system.matches);
+      document.documentElement.classList.toggle("dark", enabled);
+      setDark(enabled);
+    }
+    applyTheme();
+    system.addEventListener("change", applyTheme);
+    return () => system.removeEventListener("change", applyTheme);
+  }, [theme]);
 
   useEffect(() => {
     api("/api/stations").then(setSession).catch((failure) => {
@@ -337,16 +355,30 @@ function App() {
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-8 sm:px-7 sm:py-12">
-      <header className="mb-6 flex items-center justify-between gap-3">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="flex items-center gap-3 text-2xl font-semibold tracking-tight sm:text-4xl">
           <Sun aria-hidden="true" className="size-7 shrink-0 text-primary sm:size-9" />
           Solar power history
         </h1>
-        {session && <Button variant="outline" type="button" onClick={logout}><LogOut /> Sign out</Button>}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <Label htmlFor="theme">Theme</Label>
+            <NativeSelect id="theme" value={theme} onChange={(event) => {
+              const next = event.target.value;
+              localStorage.setItem("deye-theme", next);
+              setTheme(next);
+            }}>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+              <option value="system">System</option>
+            </NativeSelect>
+          </div>
+          {session && <Button variant="outline" type="button" onClick={logout}><LogOut /> Sign out</Button>}
+        </div>
       </header>
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       {session === undefined ? <p role="status">Loading…</p> : session
-        ? <Dashboard permissions={session} onExpired={onExpired} />
+        ? <Dashboard permissions={session} onExpired={onExpired} dark={dark} />
         : <Login onLogin={openSession} />}
     </main>
   );

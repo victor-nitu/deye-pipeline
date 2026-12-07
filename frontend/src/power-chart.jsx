@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { format } from "./dates";
 
 const powerLines = [
-  {index: 1, color: "#087655"},
-  {index: 2, color: "#bc511f"},
+  {index: 1, color: "--production"},
+  {index: 2, color: "--consumption"},
 ];
 
 function draw(canvas, series) {
@@ -15,6 +15,8 @@ function draw(canvas, series) {
   canvas.width = width * scale;
   canvas.height = height * scale;
   const context = canvas.getContext("2d");
+  const style = getComputedStyle(canvas);
+  const color = (property) => style.getPropertyValue(property).trim();
   context.scale(scale, scale);
   context.font = "12px system-ui";
   const values = points.flatMap(([, production, consumption]) => [production, consumption])
@@ -24,11 +26,11 @@ function draw(canvas, series) {
   const left = 55, right = width - 18, top = 27, bottom = height - 33;
   const x = (stamp) => left + (stamp - first) / (last - first) * (right - left);
   const y = (value) => bottom - (value - min) / (max - min) * (bottom - top);
-  context.fillStyle = "#35544a";
+  context.fillStyle = color("--muted-foreground");
   context.fillText("kW", 6, 15);
   for (let tick = 0; tick <= 4; tick++) {
     const value = min + tick * (max - min) / 4;
-    context.strokeStyle = "#e0e8e3";
+    context.strokeStyle = color("--border");
     context.beginPath();
     context.moveTo(left, y(value));
     context.lineTo(right, y(value));
@@ -48,7 +50,7 @@ function draw(canvas, series) {
     context.fillText("No readings for this interval", left + 10, top + 24);
   }
   for (const line of powerLines) {
-    context.strokeStyle = context.fillStyle = line.color;
+    context.strokeStyle = context.fillStyle = color(line.color);
     context.lineWidth = 2;
     let previous;
     for (const point of points) {
@@ -111,7 +113,7 @@ function powerLabel(value, signed = false) {
   }).format(value) + " kW";
 }
 
-export function PowerChart({ series, selection, onSelect }) {
+export function PowerChart({ series, selection, onSelect, dark }) {
   const canvas = useRef(null);
   const gesture = useRef(null);
   const [axis, setAxis] = useState(null);
@@ -124,7 +126,7 @@ export function PowerChart({ series, selection, onSelect }) {
     observer.observe(element);
     redraw();
     return () => observer.disconnect();
-  }, [series]);
+  }, [series, dark]);
 
   let reading;
   let hoverX;
@@ -196,13 +198,13 @@ export function PowerChart({ series, selection, onSelect }) {
         onPointerDown={begin} onPointerMove={move} onPointerUp={finish}
         onPointerLeave={() => setPointer(null)} onPointerCancel={cancel} onLostPointerCapture={cancel} />
       {axis && highlight && <span aria-hidden="true" data-slot="chart-selection"
-        className="pointer-events-none absolute border-x border-emerald-700/60 bg-emerald-500/15"
+        className="pointer-events-none absolute border-x border-production/60 bg-production/15"
         style={{ left: axis.x(highlight[0]), width: axis.x(highlight[1]) - axis.x(highlight[0]),
           top: axis.top, height: axis.bottom - axis.top }} />}
       {reading && <>
-        <span aria-hidden="true" className="pointer-events-none absolute border-l border-dashed border-emerald-800/60"
+        <span aria-hidden="true" className="pointer-events-none absolute border-l border-dashed border-production/60"
           style={{ left: axis.x(stamp), top: axis.top, height: axis.bottom - axis.top }} />
-        <div role="tooltip" className="pointer-events-none absolute min-w-48 rounded-lg bg-foreground px-3 py-2 text-sm text-background shadow-lg"
+        <div role="tooltip" className="pointer-events-none absolute min-w-48 rounded-lg bg-tooltip px-3 py-2 text-sm text-tooltip-foreground shadow-lg"
           style={{ left: Math.max(0, tooltipX), top: Math.min(hoverY + 12, axis.bottom - 82) }}>
           <div className="mb-1 text-xs opacity-80">{format(stamp, series.zone, {
             dateStyle: "medium", timeStyle: "medium",
