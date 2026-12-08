@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { dateKey, dayBounds, format, monthBounds, readRange, saveRange, shiftDay, shiftMonth } from "./dates";
 import { PowerChart } from "./power-chart";
+import { defaultLocale, LocaleContext, translate, useLocale } from "./locale";
 import "./index.css";
 
 async function api(path, { body, signal } = {}) {
@@ -30,6 +31,7 @@ async function api(path, { body, signal } = {}) {
 }
 
 function Login({ onLogin }) {
+  const { t } = useLocale();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -49,19 +51,19 @@ function Login({ onLogin }) {
 
   return (
     <Card className="mx-auto mt-10 w-full max-w-sm">
-      <CardHeader><CardTitle><h2>Sign in</h2></CardTitle></CardHeader>
+      <CardHeader><CardTitle><h2>{t("Sign in")}</h2></CardTitle></CardHeader>
       <CardContent>
         <form className="grid gap-4" onSubmit={submit}>
           <div className="grid gap-2">
-            <Label htmlFor="user">Username</Label>
+            <Label htmlFor="user">{t("Username")}</Label>
             <Input id="user" name="user" autoComplete="username" required />
           </div>
           <div className="grid gap-2">
-            <Label htmlFor="password">Password</Label>
+            <Label htmlFor="password">{t("Password")}</Label>
             <Input id="password" name="password" type="password" autoComplete="current-password" required />
           </div>
-          {message && <Alert variant="destructive"><AlertDescription>{message}</AlertDescription></Alert>}
-          <Button disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
+          {message && <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>}
+          <Button disabled={busy}>{t(busy ? "Signing in…" : "Sign in")}</Button>
         </form>
       </CardContent>
     </Card>
@@ -69,8 +71,9 @@ function Login({ onLogin }) {
 }
 
 function IntervalStats({ stats, totals, selection, zone, error, live, latest }) {
-  const power = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
-  const signedPower = new Intl.NumberFormat(undefined, {
+  const { locale, t } = useLocale();
+  const power = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
+  const signedPower = new Intl.NumberFormat(locale, {
     maximumFractionDigits: 3, signDisplay: "exceptZero",
   });
   const metrics = live ? [
@@ -89,21 +92,21 @@ function IntervalStats({ stats, totals, selection, zone, error, live, latest }) 
     <Card className={live ? "border-production/40 bg-production/5" : undefined}>
       <CardHeader>
         <CardTitle className="flex items-center gap-3">
-          <h2>{live ? "Current readings" : "Interval statistics"}</h2>
-          {live && <span className="rounded-full bg-production/15 px-2 py-1 text-xs text-surplus">Live</span>}
+          <h2>{t(live ? "Current readings" : "Interval statistics")}</h2>
+          {live && <span className="rounded-full bg-production/15 px-2 py-1 text-xs text-surplus">{t("Live")}</span>}
         </CardTitle>
         {selection && <p className="text-sm text-muted-foreground">
-          {selection.map((stamp) => format(stamp, zone, { dateStyle: "medium", timeStyle: "medium" })).join(" – ")}
+          {selection.map((stamp) => format(stamp, zone, { dateStyle: "medium", timeStyle: "medium" }, locale)).join(" – ")}
         </p>}
         {live && latest && <p className="text-sm text-muted-foreground">
-          Measured {format(latest.stamp, zone, { dateStyle: "medium", timeStyle: "medium" })}
+          {t("Measured {time}", { time: format(latest.stamp, zone, { dateStyle: "medium", timeStyle: "medium" }, locale) })}
         </p>}
       </CardHeader>
       <CardContent>
         {(live ? latest : stats) ? <><dl className={`grid grid-cols-2 gap-4 sm:grid-cols-3 ${live ? "" : "lg:grid-cols-5"}`}>
           {metrics.map(([label, value, delta]) => (
             <div key={label} className="rounded-lg bg-muted p-3">
-              <dt className="text-sm text-muted-foreground">{label}</dt>
+              <dt className="text-sm text-muted-foreground">{t(label)}</dt>
               <dd className={`mt-1 text-lg font-semibold tabular-nums ${
                 delta && value > 0 ? "text-surplus" : delta && value < 0 ? "text-deficit" : ""
               }`}>
@@ -113,16 +116,16 @@ function IntervalStats({ stats, totals, selection, zone, error, live, latest }) 
           ))}
         </dl>
         {!live && <p className="mt-3 text-sm text-muted-foreground">
-          Average delta uses {stats.paired_readings.toLocaleString()} paired readings.
+          {t("Average delta uses {count} paired readings.", { count: stats.paired_readings.toLocaleString(locale) })}
         </p>}
         {totals && <>
-          <h3 className="mt-5 text-sm font-semibold">Estimated energy totals</h3>
+          <h3 className="mt-5 text-sm font-semibold">{t("Estimated energy totals")}</h3>
           <dl className="mt-2 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             {[["Production", totals.production], ["Consumption", totals.consumption],
               ["Delta", totals.delta, true], ["Energy bill savings", totals.savings],
               ["Solar surplus", totals.surplus]].map(([label, value, delta]) => (
               <div key={label} className="rounded-lg bg-muted p-3">
-                <dt className="text-sm text-muted-foreground">{label}</dt>
+                <dt className="text-sm text-muted-foreground">{t(label)}</dt>
                 <dd className={`mt-1 text-lg font-semibold tabular-nums ${
                   delta && value > 0 ? "text-surplus" : delta && value < 0 ? "text-deficit" : ""
                 }`}>{value == null ? "—" : `${(delta ? signedPower : power).format(value)} kWh`}</dd>
@@ -130,17 +133,17 @@ function IntervalStats({ stats, totals, selection, zone, error, live, latest }) 
             ))}
           </dl>
           <p className="mt-2 text-sm text-muted-foreground">
-            Savings estimate solar energy used as it was generated. Surplus is solar production above
-            simultaneous consumption. Gaps longer than 15 minutes are excluded.
+            {t("energyTotalsNote")}
           </p>
         </>}
-        </> : <p role="status">{live ? "No readings available yet." : error ?? "Loading selection statistics…"}</p>}
+        </> : <p role="status">{t(live ? "No readings available yet." : error ?? "Loading selection statistics…")}</p>}
       </CardContent>
     </Card>
   );
 }
 
 function Dashboard({ permissions, onExpired, dark }) {
+  const { locale, t } = useLocale();
   const [stationId, setStationId] = useState("");
   const [range, setRange] = useState(readRange);
   const [edited, setEdited] = useState(null);
@@ -170,6 +173,7 @@ function Dashboard({ permissions, onExpired, dark }) {
   const displayedDay = active.start?.slice(0, 10);
   const displayedMonth = displayedDay?.slice(0, 7);
   const pagination = series?.pagination;
+  const fetchedAt = live ? series?.latest_fetched_at ?? series?.fetched_at : series?.fetched_at;
   const activeSelection = series && selection && selection[0] >= series.start &&
     selection[1] <= series.end ? selection : null;
 
@@ -298,7 +302,7 @@ function Dashboard({ permissions, onExpired, dark }) {
     }
   }
 
-  if (!station) return <Alert><AlertDescription>No stations available yet.</AlertDescription></Alert>;
+  if (!station) return <Alert><AlertDescription>{t("No stations available yet.")}</AlertDescription></Alert>;
 
   return (
     <div className="grid gap-5">
@@ -306,7 +310,7 @@ function Dashboard({ permissions, onExpired, dark }) {
         <CardContent>
           <form onSubmit={apply} className="flex flex-wrap items-end gap-3">
             <div className="grid gap-2">
-              <Label htmlFor="station">Station</Label>
+              <Label htmlFor="station">{t("Station")}</Label>
               <NativeSelect id="station" value={station.id} onChange={(event) => {
                 setEdited(null);
                 setSelection(null);
@@ -317,17 +321,17 @@ function Dashboard({ permissions, onExpired, dark }) {
             </div>
             {[["start", "From"], ["end", "To"]].map(([key, label]) => (
               <div key={key} className="grid gap-2">
-                <Label htmlFor={key}>{label}</Label>
+                <Label htmlFor={key}>{t(label)}</Label>
                 <Input id={key} type="datetime-local" value={fields[key] ?? ""} readOnly={live}
                   onChange={(event) => setEdited({ ...fields, [key]: event.target.value })} />
               </div>
             ))}
-            {permissions.can_read && <Button type="submit" disabled={live}>Apply</Button>}
-            {permissions.can_read && <Button type="button" variant="outline" onClick={() => selectRange({})}>Today</Button>}
+            {permissions.can_read && <Button type="submit" disabled={live}>{t("Apply")}</Button>}
+            {permissions.can_read && <Button type="button" variant="outline" onClick={() => selectRange({})}>{t("Today")}</Button>}
             {permissions.can_read && <Button type="button"
               variant={!live && range.monthToDate ? "secondary" : "outline"}
               aria-pressed={Boolean(!live && range.monthToDate)}
-              onClick={() => selectRange({ monthToDate: true })}>Month to date</Button>}
+              onClick={() => selectRange({ monthToDate: true })}>{t("Month to date")}</Button>}
             {permissions.can_read && <Button type="button" variant={live ? "default" : "outline"}
               aria-pressed={live} onClick={() => {
                 setSelection(null);
@@ -335,60 +339,58 @@ function Dashboard({ permissions, onExpired, dark }) {
                 setMessage("");
                 setLiveError("");
                 setLive(!live);
-              }}>Live</Button>}
+              }}>{t("Live")}</Button>}
           </form>
         </CardContent>
       </Card>
 
-      {message && <Alert variant="destructive"><AlertDescription>{message}</AlertDescription></Alert>}
-      {live && liveError && <Alert><AlertDescription>{liveError}</AlertDescription></Alert>}
+      {message && <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>}
+      {live && liveError && <Alert><AlertDescription>{t(liveError)}</AlertDescription></Alert>}
 
       {permissions.can_read && <Card>
         <CardHeader className="gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
-          <CardTitle><h2>{live ? "Live power" : range.monthToDate ? "Month to date"
-            : range.start ? "Custom interval" : displayedDay && format(
+          <CardTitle><h2>{live ? t("Live power") : range.monthToDate ? t("Month to date")
+            : range.start ? t("Custom interval") : displayedDay && format(
             Date.parse(`${displayedDay}T12:00:00Z`) / 1000, "UTC",
-            range.month ? { month: "long", year: "numeric" } : { dateStyle: "long" },
+            range.month ? { month: "long", year: "numeric" } : { dateStyle: "long" }, locale,
           )}</h2></CardTitle>
           {!live && pagination && Object.values(pagination).some(Boolean) &&
-          <nav aria-label="Chart period" className="flex flex-wrap gap-2">
+          <nav aria-label={t("Chart period")} className="flex flex-wrap gap-2">
             {pagination.previous_month && <Button type="button" variant="outline"
               onClick={() => selectRange({ month: shiftMonth(displayedMonth, -1) })}>
-              <ChevronsLeft /> Previous month
+              <ChevronsLeft /> {t("Previous month")}
             </Button>}
             {pagination.previous_day && <Button type="button" variant="outline"
               onClick={() => selectRange({ day: shiftDay(displayedDay, -1) })}>
-              <ArrowLeft /> Previous day
+              <ArrowLeft /> {t("Previous day")}
             </Button>}
             {pagination.next_day && <Button type="button" variant="outline"
               onClick={() => selectRange({ day: shiftDay(displayedDay, 1) })}>
-              Next day <ArrowRight />
+              {t("Next day")} <ArrowRight />
             </Button>}
             {pagination.next_month && <Button type="button" variant="outline"
               onClick={() => selectRange({ month: shiftMonth(displayedMonth, 1) })}>
-              Next month <ChevronsRight />
+              {t("Next month")} <ChevronsRight />
             </Button>}
           </nav>}
         </CardHeader>
         <CardContent>
           <div className="flex flex-wrap gap-4 text-sm">
-            <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-production" />Production</span>
-            <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-consumption" />Consumption</span>
+            <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-production" />{t("Production")}</span>
+            <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-consumption" />{t("Consumption")}</span>
           </div>
           {series ? <>
             <p className="mt-2 text-sm text-muted-foreground">
-              Drag across the chart to select an interval. Click to reset.
+              {t("Drag across the chart to select an interval. Click to reset.")}
             </p>
             <PowerChart key={station.id} series={series} selection={activeSelection}
               onSelect={setSelection} dark={dark} now={live ? now : undefined} />
-            <p className="text-sm text-muted-foreground">{series.zone} · Last fetch: {(
-              live ? series.latest_fetched_at ?? series.fetched_at : series.fetched_at
-            )
-              ? format(live ? series.latest_fetched_at ?? series.fetched_at : series.fetched_at,
-                series.zone, { dateStyle: "medium", timeStyle: "short" })
-              : "Pending first sync"}</p>
+            <p className="text-sm text-muted-foreground">{series.zone} · {t("Last fetch: {time}", {
+              time: fetchedAt ? format(fetchedAt, series.zone, { dateStyle: "medium", timeStyle: "short" }, locale)
+                : t("Pending first sync"),
+            })}</p>
           </> : <p role="status" className="grid h-86 place-items-center text-sm text-muted-foreground">
-            {message ? "Chart data unavailable" : "Loading chart…"}
+            {t(message ? "Chart data unavailable" : "Loading chart…")}
           </p>}
         </CardContent>
       </Card>}
@@ -404,10 +406,10 @@ function Dashboard({ permissions, onExpired, dark }) {
 
       {permissions.can_refetch && <Card>
         <CardContent className="flex flex-wrap items-center gap-3">
-          <Button type="button" onClick={() => refetch(false)}>Refetch latest</Button>
-          <Button type="button" variant="outline" onClick={() => refetch(true)}>Repair selected interval</Button>
+          <Button type="button" onClick={() => refetch(false)}>{t("Refetch latest")}</Button>
+          <Button type="button" variant="outline" onClick={() => refetch(true)}>{t("Repair selected interval")}</Button>
           {job && <span role="status" className="text-sm text-muted-foreground">
-            Refetch: {job.state}{job.detail && ` · ${job.detail}`}
+            {t("Refetch: {status}", { status: t(job.state) })}{job.detail && ` · ${t(job.detail)}`}
           </span>}
         </CardContent>
       </Card>}
@@ -416,6 +418,9 @@ function Dashboard({ permissions, onExpired, dark }) {
 }
 
 function App() {
+  const [locale, setLocale] = useState(() => localStorage.getItem("deye-locale") === "ro-RO"
+    ? "ro-RO" : defaultLocale);
+  const t = (key) => translate(locale, key);
   const [session, setSession] = useState(undefined);
   const [error, setError] = useState("");
   const [theme, setTheme] = useState(() => {
@@ -445,6 +450,11 @@ function App() {
     });
   }, []);
 
+  useLayoutEffect(() => {
+    document.documentElement.lang = locale;
+    document.title = translate(locale, "Solar power history");
+  }, [locale]);
+
   async function logout() {
     try {
       await api("/api/logout", { body: {} });
@@ -456,33 +466,46 @@ function App() {
   }
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-8 sm:px-7 sm:py-12">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="flex items-center gap-3 text-2xl font-semibold tracking-tight sm:text-4xl">
-          <Sun aria-hidden="true" className="size-7 shrink-0 text-primary sm:size-9" />
-          Solar power history
-        </h1>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <Label htmlFor="theme">Theme</Label>
-            <NativeSelect id="theme" value={theme} onChange={(event) => {
-              const next = event.target.value;
-              localStorage.setItem("deye-theme", next);
-              setTheme(next);
-            }}>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-              <option value="system">System</option>
-            </NativeSelect>
-          </div>
-          {session && <Button variant="outline" type="button" onClick={logout}><LogOut /> Sign out</Button>}
-        </div>
-      </header>
-      {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-      {session === undefined ? <p role="status">Loading…</p> : session
-        ? <Dashboard permissions={session} onExpired={onExpired} dark={dark} />
-        : <Login onLogin={openSession} />}
-    </main>
+    <LocaleContext.Provider value={locale}>
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-7 sm:py-12">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="flex items-center gap-3 text-2xl font-semibold tracking-tight sm:text-4xl">
+            <Sun aria-hidden="true" className="size-7 shrink-0 text-primary sm:size-9" />
+            {t("Solar power history")}
+          </h1>
+          <nav className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Label htmlFor="language">{t("Language")}</Label>
+              <NativeSelect id="language" value={locale} onChange={(event) => {
+                const next = event.target.value;
+                localStorage.setItem("deye-locale", next);
+                setLocale(next);
+              }}>
+                <option value="en-US" lang="en-US">English (US)</option>
+                <option value="ro-RO" lang="ro-RO">Română</option>
+              </NativeSelect>
+            </div>
+            <div className="flex items-center gap-2">
+              <Label htmlFor="theme">{t("Theme")}</Label>
+              <NativeSelect id="theme" value={theme} onChange={(event) => {
+                const next = event.target.value;
+                localStorage.setItem("deye-theme", next);
+                setTheme(next);
+              }}>
+                <option value="light">{t("Light")}</option>
+                <option value="dark">{t("Dark")}</option>
+                <option value="system">{t("System")}</option>
+              </NativeSelect>
+            </div>
+            {session && <Button variant="outline" type="button" onClick={logout}><LogOut /> {t("Sign out")}</Button>}
+          </nav>
+        </header>
+        {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
+        {session === undefined ? <p role="status">{t("Loading…")}</p> : session
+          ? <Dashboard permissions={session} onExpired={onExpired} dark={dark} />
+          : <Login onLogin={openSession} />}
+      </main>
+    </LocaleContext.Provider>
   );
 }
 

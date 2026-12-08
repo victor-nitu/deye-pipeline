@@ -1,5 +1,5 @@
-export function format(seconds, zone, options) {
-  return new Intl.DateTimeFormat(undefined, {timeZone: zone, ...options}).format(seconds * 1000);
+export function format(seconds, zone, options, locale) {
+  return new Intl.DateTimeFormat(locale, {timeZone: zone, ...options}).format(seconds * 1000);
 }
 
 export function dateKey(seconds, zone) {

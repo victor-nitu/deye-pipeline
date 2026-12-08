@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { format } from "./dates";
+import { useLocale } from "./locale";
 
 const powerLines = [
   {index: 1, color: "--production"},
   {index: 2, color: "--consumption"},
 ];
 
-function draw(canvas, series) {
+function draw(canvas, series, locale, t) {
   if (canvas.clientWidth === 0) return null;
   const {points, start: first, end: last, zone, bucket_seconds: bucket} = series;
   const width = canvas.clientWidth;
@@ -23,6 +24,10 @@ function draw(canvas, series) {
     .filter(Number.isFinite);
   const min = Math.min(0, ...values);
   const max = Math.max(min + 0.1, ...values);
+  const decimals = max - min < 1 ? 2 : 1;
+  const tickNumber = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+  });
   const left = 55, right = width - 18, top = 27, bottom = height - 33;
   const x = (stamp) => left + (stamp - first) / (last - first) * (right - left);
   const y = (value) => bottom - (value - min) / (max - min) * (bottom - top);
@@ -35,19 +40,19 @@ function draw(canvas, series) {
     context.moveTo(left, y(value));
     context.lineTo(right, y(value));
     context.stroke();
-    context.fillText(value.toFixed(max - min < 1 ? 2 : 1), 5, y(value) + 4);
+    context.fillText(tickNumber.format(value), 5, y(value) + 4);
   }
   const ticks = width < 525 ? 2 : 4;
   for (let tick = 0; tick <= ticks; tick++) {
     const stamp = first + tick * (last - first) / ticks;
     const options = last - first > 93600
       ? {month: "short", day: "numeric"} : {hour: "2-digit", minute: "2-digit"};
-    const label = format(stamp, zone, options);
+    const label = format(stamp, zone, options, locale);
     context.fillText(label, Math.min(right - context.measureText(label).width,
                                      Math.max(left, x(stamp) - 25)), height - 9);
   }
   if (!values.length) {
-    context.fillText("No readings for this interval", left + 10, top + 24);
+    context.fillText(t("No readings for this interval"), left + 10, top + 24);
   }
   for (const line of powerLines) {
     context.strokeStyle = context.fillStyle = color(line.color);
@@ -106,14 +111,15 @@ function nearestTimeReading(x, points, position) {
   return nearest;
 }
 
-function powerLabel(value, signed = false) {
+function powerLabel(value, locale, signed = false) {
   if (!Number.isFinite(value)) return "—";
-  return new Intl.NumberFormat(undefined, {
+  return new Intl.NumberFormat(locale, {
     maximumFractionDigits: 3, signDisplay: signed ? "exceptZero" : "auto",
   }).format(value) + " kW";
 }
 
 export function PowerChart({ series, selection, onSelect, dark, now }) {
+  const { locale, t } = useLocale();
   const canvas = useRef(null);
   const gesture = useRef(null);
   const [axis, setAxis] = useState(null);
@@ -121,12 +127,12 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
   const [preview, setPreview] = useState(null);
   useLayoutEffect(() => {
     const element = canvas.current;
-    const redraw = () => setAxis(draw(element, series));
+    const redraw = () => setAxis(draw(element, series, locale, t));
     const observer = new ResizeObserver(redraw);
     observer.observe(element);
     redraw();
     return () => observer.disconnect();
-  }, [series, dark]);
+  }, [series, dark, locale, t]);
 
   let reading;
   let hoverX;
@@ -194,7 +200,7 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
   return (
     <div className="relative">
       <canvas ref={canvas} className="block h-86 w-full cursor-crosshair touch-pan-y sm:h-100" role="img"
-        aria-label="Production and consumption power in kilowatts"
+        aria-label={t("Power chart label")}
         onPointerDown={begin} onPointerMove={move} onPointerUp={finish}
         onPointerLeave={() => setPointer(null)} onPointerCancel={cancel} onLostPointerCapture={cancel} />
       {axis && highlight && <span aria-hidden="true" data-slot="chart-selection"
@@ -204,7 +210,7 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
       {axis && now >= series.start && now < series.end &&
         <span data-slot="chart-now" className="pointer-events-none absolute border-l-2 border-production"
           style={{ left: axis.x(now), top: axis.top, height: axis.bottom - axis.top }}>
-          <span className="absolute left-1 top-0 rounded bg-card px-1 text-xs font-medium text-surplus">Now</span>
+          <span className="absolute left-1 top-0 rounded bg-card px-1 text-xs font-medium text-surplus">{t("Now")}</span>
         </span>}
       {reading && <>
         <span aria-hidden="true" className="pointer-events-none absolute border-l border-dashed border-production/60"
@@ -213,10 +219,10 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
           style={{ left: Math.max(0, tooltipX), top: Math.min(hoverY + 12, axis.bottom - 82) }}>
           <div className="mb-1 text-xs opacity-80">{format(stamp, series.zone, {
             dateStyle: "medium", timeStyle: "medium",
-          })}</div>
-          <div>Production · {powerLabel(production)}</div>
-          <div>Consumption · {powerLabel(consumption)}</div>
-          <div className={`mt-1 font-semibold ${deltaColor}`}>Delta · {powerLabel(delta, true)}</div>
+          }, locale)}</div>
+          <div>{t("Production")} · {powerLabel(production, locale)}</div>
+          <div>{t("Consumption")} · {powerLabel(consumption, locale)}</div>
+          <div className={`mt-1 font-semibold ${deltaColor}`}>{t("Delta")} · {powerLabel(delta, locale, true)}</div>
         </div>
       </>}
     </div>
