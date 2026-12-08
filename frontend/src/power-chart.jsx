@@ -145,6 +145,9 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
       reading = hoverX < axis.left
         ? nearestAxisReading(hoverY, series.points, axis.y)
         : nearestTimeReading(hoverX, series.points, axis.x);
+      if (series.latest && Number.isFinite(now) && Math.abs(hoverX - axis.x(now)) <= 8) {
+        reading = [series.latest.stamp, series.latest.production, series.latest.consumption];
+      }
     }
   }
   const [stamp, production, consumption] = reading ?? [];
@@ -208,9 +211,16 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
         style={{ left: axis.x(highlight[0]), width: axis.x(highlight[1]) - axis.x(highlight[0]),
           top: axis.top, height: axis.bottom - axis.top }} />}
       {axis && now >= series.start && now < series.end &&
-        <span data-slot="chart-now" className="pointer-events-none absolute border-l-2 border-production"
+        <span data-slot="chart-now" className="pointer-events-none absolute border-l-2 border-dotted border-production"
           style={{ left: axis.x(now), top: axis.top, height: axis.bottom - axis.top }}>
-          <span className="absolute left-1 top-0 rounded bg-card px-1 text-xs font-medium text-surplus">{t("Now")}</span>
+          <span className="absolute left-1 top-0 whitespace-nowrap rounded bg-card px-1 text-xs font-medium text-surplus">
+            <span className="block">{t("Now")} · {format(now, series.zone,
+              { hour: "2-digit", minute: "2-digit", second: "2-digit" }, locale)}</span>
+            {series.latest && <span className="block text-muted-foreground">{t("Measured {time}", {
+              time: format(series.latest.stamp, series.zone,
+                { hour: "2-digit", minute: "2-digit", second: "2-digit" }, locale),
+            })}</span>}
+          </span>
         </span>}
       {reading && <>
         <span aria-hidden="true" className="pointer-events-none absolute border-l border-dashed border-production/60"

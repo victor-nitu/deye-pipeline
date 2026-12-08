@@ -13,6 +13,8 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import duckdb
+from astral import Observer
+from astral.sun import sunrise, sunset
 from flask import Flask, abort, g, jsonify, request, send_from_directory, session
 from werkzeug.security import check_password_hash
 
@@ -105,6 +107,50 @@ def available_periods(db, station, start, zone):
     """, [station, *arguments]).fetchall())
 
 
+def solar_activity(db, station, zone, now):
+    result = {"sunrise": None, "sunset": None,
+              "production_started": None, "production_ceased": None}
+    detail = db.execute("""
+        SELECT payload FROM archive WHERE endpoint='station/detail' AND scope=?
+        ORDER BY fetched_at DESC LIMIT 1
+    """, [str(station)]).fetchone()
+    if detail:
+        payload = json.loads(detail[0])
+        candidates = [payload]
+        candidates.extend(payload.get(key) for key in ("station", "data")
+                          if isinstance(payload.get(key), dict))
+        location = next((candidate for candidate in candidates
+                         if candidate.get("locationLat") is not None
+                         and candidate.get("locationLng") is not None), None)
+        if location:
+            try:
+                observer = Observer(float(location["locationLat"]),
+                                    float(location["locationLng"]))
+                timezone = ZoneInfo(zone)
+                day = datetime.fromtimestamp(now, timezone).date()
+                result["sunrise"] = int(sunrise(observer, day, timezone).timestamp())
+                result["sunset"] = int(sunset(observer, day, timezone).timestamp())
+            except (TypeError, ValueError, OverflowError):
+                pass
+
+    start = now - 86400
+    samples = db.execute("""
+        SELECT stamp, production FROM power
+        WHERE station=? AND stamp>=? AND stamp<=? AND production IS NOT NULL
+        ORDER BY stamp
+    """, [station, start - 1800, now]).fetchall()
+    previous = None
+    for stamp_value, production in samples:
+        active = production > 0.05
+        if previous:
+            previous_stamp, previous_active = previous
+            if (stamp_value - previous_stamp <= 1800 and active != previous_active
+                    and stamp_value >= start):
+                result["production_started" if active else "production_ceased"] = stamp_value
+        previous = (stamp_value, active)
+    return result
+
+
 class Service:
     def __init__(self):
         owner = store.exclusive_owner()
@@ -147,13 +193,13 @@ class Service:
                 cached = db.execute("""
                     SELECT 1 FROM archive WHERE endpoint='station/latest' AND scope=?
                     AND fetched_at>? LIMIT 1
-                """, [str(target["station"]), now - 60]).fetchone()
+                """, [str(target["station"]), now - 5]).fetchone()
                 if cached:
                     return None
                 recent = db.execute("""
                     SELECT id FROM jobs WHERE kind='live' AND target::VARCHAR=? AND created>?
                     ORDER BY created DESC LIMIT 1
-                """, [encoded, now - 60]).fetchone()
+                """, [encoded, now - 5]).fetchone()
                 if recent:
                     return recent[0]
                 db.execute("DELETE FROM jobs WHERE kind='live' AND created<? "
@@ -397,7 +443,7 @@ def create_app(service=None, start=True):
                 )), "totals": totals, "fetched_at": checkpoint[0] if checkpoint else None,
                 "latest_fetched_at": latest_fetch, "pagination": pagination,
                 "latest": dict(zip(("stamp", "production", "consumption", "delta"), latest))
-                if latest else None,
+                if latest else None, "solar_activity": solar_activity(db, station, zone, int(time.time())),
                 "covered_through": checkpoint[1] if checkpoint else None}
 
     @app.get("/api/archive")

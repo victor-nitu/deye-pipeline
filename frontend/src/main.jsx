@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ArrowRight, ChevronsLeft, ChevronsRight, LogOut, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronsLeft, ChevronsRight, LogOut, RefreshCw, Sun } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,6 +15,7 @@ import "./index.css";
 async function api(path, { body, signal } = {}) {
   const response = await fetch(path, {
     signal,
+    cache: "no-store",
     ...(body === undefined ? {} : {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -145,6 +146,45 @@ function IntervalStats({ stats, totals, selection, zone, error, live, latest }) 
   );
 }
 
+function SolarActivityCard({ activity, zone }) {
+  const { locale, t } = useLocale();
+  const entries = [
+    ["Sunrise", activity.sunrise, { timeStyle: "short" }],
+    ["Sunset", activity.sunset, { timeStyle: "short" }],
+    ["Production started (past 24 hours)", activity.production_started,
+      { dateStyle: "medium", timeStyle: "short" }],
+    ["Production ceased (past 24 hours)", activity.production_ceased,
+      { dateStyle: "medium", timeStyle: "short" }],
+  ];
+  const hasSunTimes = activity.sunrise != null && activity.sunset != null;
+
+  return (
+    <Card className="order-3 max-sm:gap-4 max-sm:py-4 sm:order-4">
+      <CardHeader className="max-sm:px-4">
+        <CardTitle><h2>{t("Sunrise & sunset")}</h2></CardTitle>
+      </CardHeader>
+      <CardContent className="max-sm:px-4">
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {entries.map(([label, value, options]) => (
+            <div key={label} className="rounded-lg bg-muted p-3">
+              <dt className="text-sm text-muted-foreground">{t(label)}</dt>
+              <dd className="mt-1 text-base font-semibold tabular-nums">
+                {value == null ? "—" : format(value, zone, options, locale)}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-3 text-xs text-muted-foreground">
+          {t("Production is active above 0.05 kW; gaps over 30 minutes are ignored.")}
+        </p>
+        {!hasSunTimes && <p className="mt-1 text-xs text-muted-foreground">
+          {t("Sunrise and sunset need station coordinates.")}
+        </p>}
+      </CardContent>
+    </Card>
+  );
+}
+
 function Dashboard({ permissions, onExpired, dark }) {
   const { locale, t } = useLocale();
   const [stationId, setStationId] = useState("");
@@ -152,6 +192,7 @@ function Dashboard({ permissions, onExpired, dark }) {
   const [edited, setEdited] = useState(null);
   const [series, setSeries] = useState(null);
   const [live, setLive] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [liveError, setLiveError] = useState("");
   const [selection, setSelection] = useState(null);
@@ -163,7 +204,7 @@ function Dashboard({ permissions, onExpired, dark }) {
   const zone = station?.zone;
   const today = zone && dateKey(Date.now() / 1000, zone);
   const liveField = (stamp) => `${dateKey(stamp, zone)}T${new Intl.DateTimeFormat("en-GB", {
-    timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    timeZone: zone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
   }).format(stamp * 1000)}`;
   const active = range.monthToDate && zone
     ? { start: `${today.slice(0, 7)}-01T00:00`, end: liveField(Math.max(now, Math.floor(Date.now() / 1000))) }
@@ -183,23 +224,26 @@ function Dashboard({ permissions, onExpired, dark }) {
   useEffect(() => {
     if (!station || !permissions.can_read) return;
     let controller;
+    let timer;
+    let stopped = false;
     const load = async (refreshLive = false) => {
       controller?.abort();
       controller = new AbortController();
       const { signal } = controller;
-      const currentTime = Math.floor(Date.now() / 1000);
-      const query = live ? new URLSearchParams({ start: currentTime - 43200, end: currentTime + 43200 })
-        : range.monthToDate ? new URLSearchParams({
-          start: `${dateKey(currentTime, zone).slice(0, 7)}-01T00:00`, end: currentTime + 1,
-        }) : range.month || range.day || range.start ? new URLSearchParams(active) : "";
       const path = `/api/stations/${station.id}`;
       const readCache = async () => {
+        const currentTime = Math.floor(Date.now() / 1000);
+        const query = live ? new URLSearchParams({ start: currentTime - 43200, end: currentTime + 43200 })
+          : range.monthToDate ? new URLSearchParams({
+            start: `${dateKey(currentTime, zone).slice(0, 7)}-01T00:00`, end: currentTime + 1,
+          }) : range.month || range.day || range.start ? new URLSearchParams(active) : "";
         const data = await api(`${path}/power?${query}`, { signal });
         if (!signal.aborted) {
           setSeries(data);
-          if (live) setNow(currentTime);
+          if (live) setNow(Math.floor(Date.now() / 1000));
         }
       };
+      setRefreshing(true);
       try {
         await readCache();
         if (!live || !refreshLive || signal.aborted) return;
@@ -220,13 +264,19 @@ function Dashboard({ permissions, onExpired, dark }) {
         if (error.status === 401) onExpired();
         else if (live) setLiveError(error.message);
         else setMessage(error.message);
+      } finally {
+        if (!signal.aborted) setRefreshing(false);
       }
     };
     setSeries(null);
-    load(live);
-    const timer = setInterval(() => load(live), 60000);
+    const refresh = async () => {
+      await load(live);
+      if (!stopped) timer = setTimeout(refresh, live ? 5000 : 60000);
+    };
+    refresh();
     return () => {
-      clearInterval(timer);
+      stopped = true;
+      clearTimeout(timer);
       controller?.abort();
     };
   }, [station?.id, permissions.can_read, range, revision, onExpired, live]);
@@ -317,7 +367,7 @@ function Dashboard({ permissions, onExpired, dark }) {
 
   return (
     <div className="grid gap-3 sm:gap-5">
-      <Card className="order-3 sm:order-1 max-sm:gap-4 max-sm:py-4">
+      <Card className="order-4 sm:order-1 max-sm:gap-4 max-sm:py-4">
         <CardContent className="max-sm:px-4">
           <form onSubmit={apply} className="flex flex-wrap items-end gap-3">
             <div className="grid gap-2">
@@ -333,7 +383,7 @@ function Dashboard({ permissions, onExpired, dark }) {
             {[["start", "From"], ["end", "To"]].map(([key, label]) => (
               <div key={key} className="grid gap-2">
                 <Label htmlFor={key}>{t(label)}</Label>
-                <Input id={key} type="datetime-local" value={fields[key] ?? ""} readOnly={live}
+                <Input id={key} type="datetime-local" step={live ? 1 : 60} value={fields[key] ?? ""} readOnly={live}
                   onChange={(event) => setEdited({ ...fields, [key]: event.target.value })} />
               </div>
             ))}
@@ -343,9 +393,14 @@ function Dashboard({ permissions, onExpired, dark }) {
               variant={!live && range.monthToDate ? "secondary" : "outline"}
               aria-pressed={Boolean(!live && range.monthToDate)}
               onClick={() => selectRange({ monthToDate: true })}>{t("Month to date")}</Button>}
-            {permissions.can_live && <Button type="button" className="max-sm:hidden"
-              variant={live ? "default" : "outline"} title={t("Live updates shared data for everyone.")}
-              aria-pressed={live} onClick={toggleLive}>{t("Live")}</Button>}
+            {(permissions.can_live || permissions.guest) && <>
+              <Button type="button" className="max-sm:hidden"
+                variant={live ? "default" : "outline"} title={t("Live updates shared data for everyone.")}
+                aria-pressed={live} onClick={toggleLive}>{t("Live")}</Button>
+              {permissions.guest && <span className="hidden text-xs text-muted-foreground sm:inline">
+                {t("Live updates shared data for everyone.")}
+              </span>}
+            </>}
           </form>
         </CardContent>
       </Card>
@@ -365,6 +420,10 @@ function Dashboard({ permissions, onExpired, dark }) {
             variant={live ? "default" : "outline"} title={t("Live updates shared data for everyone.")}
             aria-pressed={live} onClick={toggleLive}><Sun /> {t("Live")}</Button>}
           </div>
+          {refreshing && <span role="status" aria-live="polite" data-slot="refresh-status"
+            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <RefreshCw aria-hidden="true" className="size-3 animate-spin" /> {t("Refreshing chart…")}
+          </span>}
           {(permissions.can_live || permissions.guest) &&
             <p className="text-xs text-muted-foreground sm:hidden">{t("Live updates shared data for everyone.")}</p>}
           {!live && pagination && Object.values(pagination).some(Boolean) &&
@@ -417,7 +476,10 @@ function Dashboard({ permissions, onExpired, dark }) {
         selection={activeSelection} zone={series.zone} live={live && !activeSelection}
         latest={series.latest} />}
 
-      {permissions.can_refetch && <Card className="order-4 max-sm:gap-4 max-sm:py-4">
+      {permissions.can_read && series?.solar_activity && <SolarActivityCard
+        activity={series.solar_activity} zone={series.zone} />}
+
+      {permissions.can_refetch && <Card className="order-5 max-sm:gap-4 max-sm:py-4 sm:order-5">
         <CardContent className="max-sm:px-4 flex flex-wrap items-center gap-3">
           <Button type="button" onClick={() => refetch(false)}>{t("Refetch latest")}</Button>
           <Button type="button" variant="outline" onClick={() => refetch(true)}>{t("Repair selected interval")}</Button>
