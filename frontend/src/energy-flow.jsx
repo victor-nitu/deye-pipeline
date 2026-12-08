@@ -1,5 +1,5 @@
 import { BatteryCharging, Cable, House, PlugZap, RefreshCw, Sun, Zap } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CollapsibleCard } from "./collapsible-card";
 import { format } from "./dates";
 import { useLocale } from "./locale";
 
@@ -37,15 +37,15 @@ function FlowNode({ x, y, icon: Icon, label, value, detail, locale, accent }) {
   </g>;
 }
 
-export function EnergyFlow({ flow, zone, source, loading = false, refreshing = false }) {
+export function EnergyFlow({ flow, zone, source, open, onToggle, loading = false, refreshing = false }) {
   const { locale, t } = useLocale();
   const battery = flow?.battery;
   const soc = Number.isFinite(flow?.battery_soc)
     ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(flow.battery_soc)}%`
     : null;
-  return <Card className="order-1 sm:order-2 max-sm:gap-4 max-sm:py-4">
-    <CardHeader className="max-sm:px-4 sm:flex sm:items-center sm:justify-between">
-      <CardTitle><h2>{t(source === "dongle" ? "Energy flow · Dongle" : "Energy flow · Cloud")}</h2></CardTitle>
+  return <CollapsibleCard id="flow" title={<h2>{t(source === "dongle" ? "Energy flow · Dongle" : "Energy flow · Cloud")}</h2>}
+    open={open} onToggle={onToggle} className="order-1 sm:order-2">
+    <div className="flex items-center justify-end gap-2 pb-2">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <RefreshCw aria-hidden="true" className={`size-3 shrink-0 ${refreshing ? "animate-spin" : "invisible"}`} />
         <span role="status" aria-live="polite" className="sr-only">
@@ -55,8 +55,7 @@ export function EnergyFlow({ flow, zone, source, loading = false, refreshing = f
           time: format(flow.stamp, zone, { dateStyle: "medium", timeStyle: "short" }, locale),
         })}</p>}
       </div>
-    </CardHeader>
-    <CardContent className="max-sm:px-2">
+    </div>
       {flow ? <svg viewBox="0 0 480 360" role="img" aria-label={t("Solar energy flow between the inverter, grid, battery and loads")}
         className="mx-auto block w-full max-w-160 overflow-visible">
         <FlowLink path="M 78 80 H 140 Q 152 80 152 92 V 172 Q 152 184 164 184 H 214"
@@ -80,6 +79,5 @@ export function EnergyFlow({ flow, zone, source, loading = false, refreshing = f
       </svg> : <p className="grid h-50 place-items-center text-sm text-muted-foreground">
         {t(loading ? "Loading chart…" : "No inverter flow readings available yet.")}
       </p>}
-    </CardContent>
-  </Card>;
+  </CollapsibleCard>;
 }

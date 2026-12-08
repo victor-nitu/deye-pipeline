@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronsLeft, ChevronsRight, LogOut, RefreshCw, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronsLeft, ChevronsRight, LogOut, RefreshCw, Sun } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { dateKey, dayBounds, format, monthBounds, readRange, readSource, saveRange, saveSource, shiftDay, shiftMonth, sourceForStation } from "./dates";
+import { dateKey, dayBounds, format, monthBounds, readPanels, readRange, readSource, savePanels, saveRange, saveSource, shiftDay, shiftMonth, sourceForStation } from "./dates";
+import { CollapsibleCard } from "./collapsible-card";
 import { PowerChart, powerSeries } from "./power-chart";
 import { EnergyFlow } from "./energy-flow";
 import { appendDongleSample, DONGLE_LIVE_WINDOW_SECONDS, dongleLiveSeries } from "./live-series";
@@ -78,7 +79,7 @@ function Login({ onLogin, onGuest, guestSession = false }) {
   );
 }
 
-function IntervalStats({ title, stats, totals, selection, zone, error, live, latest, latestFetchedAt }) {
+function IntervalStats({ title, stats, totals, selection, zone, error, live, latest, latestFetchedAt, open, onToggle, id }) {
   const { locale, t } = useLocale();
   const power = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
   const signedPower = new Intl.NumberFormat(locale, {
@@ -97,12 +98,10 @@ function IntervalStats({ title, stats, totals, selection, zone, error, live, lat
   ];
 
   return (
-    <Card className={`order-3 max-sm:gap-4 max-sm:py-4 ${live ? "border-production/40 bg-production/5" : ""}`}>
-      <CardHeader className="max-sm:px-4">
-        <CardTitle className="flex items-center gap-3">
-          <h2>{t(title ?? (live ? "Current readings" : "Interval statistics"))}</h2>
-          {live && <span className="rounded-full bg-production/15 px-2 py-1 text-xs text-surplus">{t("Live")}</span>}
-        </CardTitle>
+    <CollapsibleCard id={id} open={open} onToggle={onToggle} className={`order-3 ${live ? "border-production/40 bg-production/5" : ""}`}
+      title={<span className="flex items-center gap-3"><h2>{t(title ?? (live ? "Current readings" : "Interval statistics"))}</h2>
+        {live && <span className="rounded-full bg-production/15 px-2 py-1 text-xs text-surplus">{t("Live")}</span>}</span>}>
+      <div className="grid gap-2 pb-3">
         {selection && <p className="text-sm text-muted-foreground">
           {selection.map((stamp) => format(stamp, zone, { dateStyle: "medium", timeStyle: "medium" }, locale)).join(" – ")}
         </p>}
@@ -114,8 +113,7 @@ function IntervalStats({ title, stats, totals, selection, zone, error, live, lat
             time: format(latestFetchedAt, zone, { dateStyle: "medium", timeStyle: "long" }, locale),
           })}</p>}
         </div>}
-      </CardHeader>
-      <CardContent className="max-sm:px-4">
+      </div>
         {(live ? latest : stats) ? <><dl className={`grid grid-cols-2 gap-4 sm:grid-cols-3 ${live ? "" : "lg:grid-cols-5"}`}>
           {metrics.map(([label, value, delta]) => (
             <div key={label} className="rounded-lg bg-muted p-3">
@@ -150,12 +148,11 @@ function IntervalStats({ title, stats, totals, selection, zone, error, live, lat
           </p>
         </>}
         </> : <p role="status">{t(live ? "No readings available yet." : error ?? "Loading selection statistics…")}</p>}
-      </CardContent>
-    </Card>
+    </CollapsibleCard>
   );
 }
 
-function SolarActivityCard({ activity, zone }) {
+function SolarActivityCard({ activity, zone, open, onToggle }) {
   const { locale, t } = useLocale();
   const entries = [
     ["Sunrise", activity.sunrise, { timeStyle: "short" }],
@@ -168,11 +165,7 @@ function SolarActivityCard({ activity, zone }) {
   const hasSunTimes = activity.sunrise != null && activity.sunset != null;
 
   return (
-    <Card className="max-sm:gap-4 max-sm:py-4">
-      <CardHeader className="max-sm:px-4">
-        <CardTitle><h2>{t("Sunrise & sunset")}</h2></CardTitle>
-      </CardHeader>
-      <CardContent className="max-sm:px-4">
+    <CollapsibleCard id="solar" title={<h2>{t("Sunrise & sunset")}</h2>} open={open} onToggle={onToggle}>
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {entries.map(([label, value, options]) => (
             <div key={label} className="rounded-lg bg-muted p-3">
@@ -189,8 +182,7 @@ function SolarActivityCard({ activity, zone }) {
         {!hasSunTimes && <p className="mt-1 text-xs text-muted-foreground">
           {t("Sunrise and sunset need station coordinates.")}
         </p>}
-      </CardContent>
-    </Card>
+    </CollapsibleCard>
   );
 }
 
@@ -204,6 +196,10 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
   const [currentRefreshing, setCurrentRefreshing] = useState(false);
   const [dongleSamples, setDongleSamples] = useState([]);
   const [historyMode, setHistoryMode] = useState("totals");
+  const [panels, setPanels] = useState(readPanels);
+  const panelOpen = (id) => panels[id] ?? true;
+  const onPanelToggle = (id, open) => setPanels((previous) => previous[id] === open ? previous : { ...previous, [id]: open });
+  useEffect(() => savePanels(panels), [panels]);
   const [live, setLive] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
@@ -431,12 +427,9 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
   return (
     <>
     <div className="grid gap-3 sm:gap-5">
-      {page === "history" && <details className="group order-1 rounded-xl border bg-card px-4 py-2 shadow-sm">
-        <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
-          <span>{t("Filters")}</span>
-          <ChevronDown aria-hidden="true" className="size-4 text-muted-foreground transition-transform group-open:rotate-180" />
-        </summary>
-        <form onSubmit={apply} className="flex flex-wrap items-end gap-2 border-t pt-3 pb-1">
+      {page === "history" && <CollapsibleCard id="filters" title={t("Filters")} open={panelOpen("filters")}
+        onToggle={onPanelToggle} className="order-1">
+        <form onSubmit={apply} className="flex flex-wrap items-end gap-2">
             {[["start", "From"], ["end", "To"]].map(([key, label]) => (
               <div key={key} className="grid gap-1">
                 <Label htmlFor={key} className="text-xs">{t(label)}</Label>
@@ -451,7 +444,7 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
               aria-pressed={Boolean(!live && range.monthToDate)}
               onClick={() => selectRange({ monthToDate: true })}>{t("Month to date")}</Button>}
         </form>
-      </details>}
+      </CollapsibleCard>}
 
       {message && <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>}
       {(page === "flow" || live) && liveError && <Alert><AlertDescription>{t(liveError)}</AlertDescription></Alert>}
@@ -459,20 +452,20 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
 
       {page === "flow" && <section className="order-1 grid gap-3 sm:order-2 sm:gap-5">
         <EnergyFlow flow={current?.flow} zone={series?.zone ?? zone} source={source}
+          open={panelOpen("flow")} onToggle={onPanelToggle}
           loading={!current && !currentError} refreshing={currentRefreshing} />
         {series?.stats && <IntervalStats title="Today's statistics · Cloud" stats={series.stats}
-          totals={series.totals} zone={series.zone} />}
+          totals={series.totals} zone={series.zone} id="flow-stats" open={panelOpen("flow-stats")}
+          onToggle={onPanelToggle} />}
       </section>}
 
-      {page === "history" && <Card className="order-2 max-sm:gap-4 max-sm:py-4">
-        <CardHeader className="max-sm:px-4 gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle><h2>{live ? t(dongleChart ? "Cloud history + Dongle live" : "Cloud history") : range.monthToDate ? t("Month to date")
+      {page === "history" && <CollapsibleCard id="chart" open={panelOpen("chart")} onToggle={onPanelToggle}
+        className="order-2" title={<h2>{live ? t(dongleChart ? "Cloud history + Dongle live" : "Cloud history") : range.monthToDate ? t("Month to date")
             : range.start ? t("Custom interval") : displayedDay && format(
             Date.parse(`${displayedDay}T12:00:00Z`) / 1000, "UTC",
             range.month ? { month: "long", year: "numeric" } : { dateStyle: "long" }, locale,
-          )}</h2></CardTitle>
-          </div>
+          )}</h2>}>
+        <div className="grid gap-3 pb-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-border bg-muted p-1" role="group" aria-label={t("Chart data")}>
               {[["totals", "Totals"], ["raw", "Raw data"]].map(([mode, label]) => (
@@ -512,8 +505,7 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
             {refreshing && <><RefreshCw aria-hidden="true" className="mr-1.5 size-3 animate-spin" />
               {t("Refreshing chart…")}</>}
           </div>
-        </CardHeader>
-        <CardContent className="max-sm:px-4">
+        </div>
           <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
             {powerSeries[historyMode].map(({label, color}) => <span key={label} className="flex items-center gap-2">
               <i aria-hidden="true" className="h-1 w-4 rounded-full" style={{ backgroundColor: `var(${color})` }} />
@@ -536,8 +528,7 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
           </> : <p role="status" className="grid h-72 place-items-center text-sm text-muted-foreground sm:h-86 lg:h-100">
             {t(message ? "Chart data unavailable" : "Loading chart…")}
           </p>}
-        </CardContent>
-      </Card>
+      </CollapsibleCard>
       }
 
       {page === "history" && (series?.stats || dongleChart) && <IntervalStats
@@ -548,20 +539,23 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
         totals={activeSelection ? selectionResult?.interval === activeSelection
           ? selectionResult.totals : null : series?.totals}
         selection={activeSelection} zone={series?.zone ?? zone} live={live && !activeSelection}
-        latest={current?.latest} latestFetchedAt={current?.flow?.fetched_at} />}
+        latest={current?.latest} latestFetchedAt={current?.flow?.fetched_at}
+        id="history-stats" open={panelOpen("history-stats")} onToggle={onPanelToggle} />}
 
-      {page === "history" && permissions.can_refetch && <Card className="order-5 max-sm:gap-4 max-sm:py-4 sm:order-5">
-        <CardContent className="max-sm:px-4 flex flex-wrap items-center gap-3">
+      {page === "history" && permissions.can_refetch && <CollapsibleCard id="refetch" title={t("Data refresh")}
+        open={panelOpen("refetch")} onToggle={onPanelToggle} className="order-5">
+        <div className="flex flex-wrap items-center gap-3">
           <Button type="button" onClick={() => refetch(false)}>{t("Refetch latest")}</Button>
           <Button type="button" variant="outline" onClick={() => refetch(true)}>{t("Repair selected interval")}</Button>
           {job && <span role="status" className="text-sm text-muted-foreground">
             {t("Refetch: {status}", { status: t(job.state) })}{job.detail && ` · ${t(job.detail)}`}
           </span>}
-        </CardContent>
-      </Card>}
+        </div>
+      </CollapsibleCard>}
     </div>
     <footer className="mt-8 border-t border-border pt-5">
-      {series?.solar_activity && <SolarActivityCard activity={series.solar_activity} zone={series.zone} />}
+      {series?.solar_activity && <SolarActivityCard activity={series.solar_activity} zone={series.zone}
+        open={panelOpen("solar")} onToggle={onPanelToggle} />}
     </footer>
     </>
   );

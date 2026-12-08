@@ -33,6 +33,7 @@ const romanian = {
   "From": "De la",
   "To": "Până la",
   "Filters": "Filtre",
+  "Data refresh": "Actualizarea datelor",
   "Apply": "Aplică",
   "Today": "Astăzi",
   "Month to date": "Luna în curs",

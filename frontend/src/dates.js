@@ -24,6 +24,25 @@ export function shiftMonth(month, offset) {
 
 const rangeCookie = "deye_range";
 const sourceCookie = "deye_source";
+const panelsCookie = "deye_panels";
+
+export function readPanels() {
+  const match = document.cookie.split(/;\s*/).find((part) => part.startsWith(panelsCookie + "="));
+  try {
+    const value = JSON.parse(decodeURIComponent(match?.slice(panelsCookie.length + 1)));
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      return Object.fromEntries(Object.entries(value).filter(([, open]) => typeof open === "boolean"));
+    }
+  } catch {
+    // Ignore missing or malformed cookie values.
+  }
+  return {};
+}
+
+export function savePanels(panels) {
+  const secure = location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${panelsCookie}=${encodeURIComponent(JSON.stringify(panels))}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+}
 
 export function readSource() {
   const match = document.cookie.split(/;\s*/).find(
