@@ -413,11 +413,8 @@ function Dashboard({ permissions, station, page, onExpired, dark }) {
       {(page === "flow" || live) && liveError && <Alert><AlertDescription>{t(liveError)}</AlertDescription></Alert>}
 
       {page === "flow" && <section className="order-1 grid gap-3 sm:order-2 sm:gap-5">
-        {refreshing && <span role="status" aria-live="polite" data-slot="refresh-status"
-          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-          <RefreshCw aria-hidden="true" className="size-3 animate-spin" /> {t("Refreshing chart…")}
-        </span>}
-        <EnergyFlow flow={series?.flow} zone={series?.zone ?? zone} loading={!series} />
+        <EnergyFlow flow={series?.flow} zone={series?.zone ?? zone}
+          loading={!series} refreshing={refreshing} />
         {series?.stats && <IntervalStats title="Today's statistics" stats={series.stats}
           totals={series.totals} zone={series.zone} />}
       </section>}

@@ -1,4 +1,4 @@
-import { BatteryCharging, Cable, House, PlugZap, Sun, Zap } from "lucide-react";
+import { BatteryCharging, Cable, House, PlugZap, RefreshCw, Sun, Zap } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { format } from "./dates";
 import { useLocale } from "./locale";
@@ -37,7 +37,7 @@ function FlowNode({ x, y, icon: Icon, label, value, detail, locale, accent }) {
   </g>;
 }
 
-export function EnergyFlow({ flow, zone, loading = false }) {
+export function EnergyFlow({ flow, zone, loading = false, refreshing = false }) {
   const { locale, t } = useLocale();
   const battery = flow?.battery;
   const soc = Number.isFinite(flow?.battery_soc)
@@ -46,9 +46,15 @@ export function EnergyFlow({ flow, zone, loading = false }) {
   return <Card className="order-1 sm:order-2 max-sm:gap-4 max-sm:py-4">
     <CardHeader className="max-sm:px-4 sm:flex sm:items-center sm:justify-between">
       <CardTitle><h2>{t("Energy flow")}</h2></CardTitle>
-      {flow?.stamp && <p className="text-xs text-muted-foreground">{t("Measured {time}", {
-        time: format(flow.stamp, zone, { dateStyle: "medium", timeStyle: "short" }, locale),
-      })}</p>}
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <RefreshCw aria-hidden="true" className={`size-3 shrink-0 ${refreshing ? "animate-spin" : "invisible"}`} />
+        <span role="status" aria-live="polite" className="sr-only">
+          {refreshing ? t("Refreshing chart…") : ""}
+        </span>
+        {flow?.stamp && <p>{t("Measured {time}", {
+          time: format(flow.stamp, zone, { dateStyle: "medium", timeStyle: "short" }, locale),
+        })}</p>}
+      </div>
     </CardHeader>
     <CardContent className="max-sm:px-2">
       {flow ? <svg viewBox="0 0 480 360" role="img" aria-label={t("Solar energy flow between the inverter, grid, battery and loads")}
