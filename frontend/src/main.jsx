@@ -7,9 +7,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { dateKey, dayBounds, format, monthBounds, readRange, saveRange, shiftDay, shiftMonth } from "./dates";
+import { dateKey, dayBounds, format, monthBounds, readRange, readSource, saveRange, saveSource, shiftDay, shiftMonth } from "./dates";
 import { PowerChart, powerSeries } from "./power-chart";
 import { EnergyFlow } from "./energy-flow";
+import { appendDongleSample, DONGLE_LIVE_WINDOW_SECONDS, dongleLiveSeries } from "./live-series";
 import { defaultLocale, LocaleContext, translate, useLocale } from "./locale";
 import "./index.css";
 
@@ -193,11 +194,15 @@ function SolarActivityCard({ activity, zone }) {
   );
 }
 
-function Dashboard({ permissions, station, page, onExpired, dark }) {
+function Dashboard({ permissions, station, page, source, onExpired, dark }) {
   const { locale, t } = useLocale();
   const [range, setRange] = useState(readRange);
   const [edited, setEdited] = useState(null);
   const [series, setSeries] = useState(null);
+  const [current, setCurrent] = useState(null);
+  const [currentError, setCurrentError] = useState("");
+  const [currentRefreshing, setCurrentRefreshing] = useState(false);
+  const [dongleSamples, setDongleSamples] = useState([]);
   const [historyMode, setHistoryMode] = useState("totals");
   const [live, setLive] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -218,15 +223,59 @@ function Dashboard({ permissions, station, page, onExpired, dark }) {
     : range.month ? monthBounds(range.month)
     : range.day ? dayBounds(range.day) : range.start ? range : today ? dayBounds(today) : {};
   const shownRange = live && zone
-    ? { start: liveField(now - LIVE_HALF_WINDOW_SECONDS), end: liveField(now + LIVE_HALF_WINDOW_SECONDS) }
+    ? { start: liveField(now - (source === "dongle" ? DONGLE_LIVE_WINDOW_SECONDS : LIVE_HALF_WINDOW_SECONDS)),
+        end: liveField(now + (source === "dongle" ? 1 : LIVE_HALF_WINDOW_SECONDS)) }
     : active;
   const fields = edited ?? shownRange;
   const displayedDay = active.start?.slice(0, 10);
   const displayedMonth = displayedDay?.slice(0, 7);
   const pagination = series?.pagination;
-  const fetchedAt = live ? series?.latest_fetched_at ?? series?.fetched_at : series?.fetched_at;
+  const dongleChart = page === "history" && live && source === "dongle";
+  const chartSeries = dongleChart ? dongleLiveSeries(series, dongleSamples, zone, now, current) : series;
+  const fetchedAt = dongleChart ? current?.flow?.fetched_at ?? series?.latest_fetched_at
+    : live ? series?.latest_fetched_at ?? series?.fetched_at : series?.fetched_at;
   const activeSelection = series && selection && selection[0] >= series.start &&
     selection[1] <= series.end ? selection : null;
+
+  useEffect(() => {
+    if (!station || !permissions.can_read || (page !== "flow" && !live)) return;
+    const controller = new AbortController();
+    const interval = source === "dongle" ? 1000 : 5000;
+    let timer;
+    setCurrent(null);
+    setCurrentError("");
+    setDongleSamples([]);
+    const poll = async () => {
+      const started = performance.now();
+      setCurrentRefreshing(true);
+      try {
+        const reading = await api(`/api/stations/${station.id}/current?source=${source}`,
+          { signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setCurrent(reading);
+          setCurrentError("");
+          if (page === "history" && live && source === "dongle") {
+            setDongleSamples((samples) => appendDongleSample(samples, reading));
+            setNow(reading.latest.stamp);
+          }
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error.status === 401) onExpired();
+        else {
+          setCurrent(null);
+          setCurrentError(error.message);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setCurrentRefreshing(false);
+          timer = setTimeout(poll, Math.max(0, interval - (performance.now() - started)));
+        }
+      }
+    };
+    poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [station?.id, permissions.can_read, source, onExpired, page, live]);
 
   useEffect(() => {
     if (!station || !permissions.can_read) return;
@@ -243,7 +292,7 @@ function Dashboard({ permissions, station, page, onExpired, dark }) {
         const query = page === "flow" ? new URLSearchParams(dayBounds(dateKey(currentTime, zone)))
           : live ? new URLSearchParams({
           start: currentTime - LIVE_HALF_WINDOW_SECONDS,
-          end: currentTime + LIVE_HALF_WINDOW_SECONDS,
+          end: source === "dongle" ? currentTime + 1 : currentTime + LIVE_HALF_WINDOW_SECONDS,
         })
           : range.monthToDate ? new URLSearchParams({
             start: `${dateKey(currentTime, zone).slice(0, 7)}-01T00:00`, end: currentTime + 1,
@@ -281,8 +330,8 @@ function Dashboard({ permissions, station, page, onExpired, dark }) {
     };
     setSeries(null);
     const refresh = async () => {
-      const fastRefresh = page === "flow" || live;
-      const refreshUpstream = live || (page === "flow" && permissions.can_live);
+      const fastRefresh = page === "flow" || (live && source === "cloud");
+      const refreshUpstream = source === "cloud" && (live || (page === "flow" && permissions.can_live));
       await load(refreshUpstream);
       if (!stopped) timer = setTimeout(refresh, fastRefresh ? 5000 : 60000);
     };
@@ -292,7 +341,7 @@ function Dashboard({ permissions, station, page, onExpired, dark }) {
       clearTimeout(timer);
       controller?.abort();
     };
-  }, [station?.id, permissions.can_read, permissions.can_live, range, revision, onExpired, live, page]);
+  }, [station?.id, permissions.can_read, permissions.can_live, range, revision, onExpired, live, page, source]);
 
   useEffect(() => {
     if (page !== "history" || !activeSelection) return;
@@ -400,9 +449,11 @@ function Dashboard({ permissions, station, page, onExpired, dark }) {
               onClick={() => selectRange({ monthToDate: true })}>{t("Month to date")}</Button>}
             {(permissions.can_live || permissions.guest) && <>
               <Button type="button"
-                variant={live ? "default" : "outline"} title={t("Live updates shared data for everyone.")}
+                variant={live ? "default" : "outline"} title={t(source === "dongle"
+                  ? "Dongle live samples stay in this browser session."
+                  : "Live updates shared data for everyone.")}
                 aria-pressed={live} onClick={toggleLive}>{t("Live")}</Button>
-              {permissions.guest && <span className="hidden text-xs text-muted-foreground sm:inline">
+              {permissions.guest && source === "cloud" && <span className="hidden text-xs text-muted-foreground sm:inline">
                 {t("Live updates shared data for everyone.")}
               </span>}
             </>}
@@ -412,18 +463,19 @@ function Dashboard({ permissions, station, page, onExpired, dark }) {
 
       {message && <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>}
       {(page === "flow" || live) && liveError && <Alert><AlertDescription>{t(liveError)}</AlertDescription></Alert>}
+      {(page === "flow" || live) && currentError && <Alert variant="destructive"><AlertDescription>{t(currentError)}</AlertDescription></Alert>}
 
       {page === "flow" && <section className="order-1 grid gap-3 sm:order-2 sm:gap-5">
-        <EnergyFlow flow={series?.flow} zone={series?.zone ?? zone}
-          loading={!series} refreshing={refreshing} />
-        {series?.stats && <IntervalStats title="Today's statistics" stats={series.stats}
+        <EnergyFlow flow={current?.flow} zone={series?.zone ?? zone} source={source}
+          loading={!current && !currentError} refreshing={currentRefreshing} />
+        {series?.stats && <IntervalStats title="Today's statistics · Cloud" stats={series.stats}
           totals={series.totals} zone={series.zone} />}
       </section>}
 
       {page === "history" && <Card className="order-2 max-sm:gap-4 max-sm:py-4">
         <CardHeader className="max-sm:px-4 gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle><h2>{live ? t("Live power") : range.monthToDate ? t("Month to date")
+          <CardTitle><h2>{live ? t(dongleChart ? "Cloud history + Dongle live" : "Cloud history") : range.monthToDate ? t("Month to date")
             : range.start ? t("Custom interval") : displayedDay && format(
             Date.parse(`${displayedDay}T12:00:00Z`) / 1000, "UTC",
             range.month ? { month: "long", year: "numeric" } : { dateStyle: "long" }, locale,
@@ -469,14 +521,17 @@ function Dashboard({ permissions, station, page, onExpired, dark }) {
               {t(label)}
             </span>)}
           </div>
-          {series ? <>
+          {chartSeries ? <>
             <p className="mt-2 text-sm text-muted-foreground">
-              {t("Drag across the chart to select an interval. Click to reset.")}
+              {t(dongleChart ? "Cloud history is the baseline; live dongle samples continue it in this browser session."
+                : "Drag across the chart to select an interval. Click to reset.")}
             </p>
-            <PowerChart key={station.id} series={series} selection={activeSelection}
-              onSelect={setSelection} dark={dark} now={live ? now : undefined} mode={historyMode} />
-            <p className="text-sm text-muted-foreground">{series.zone} · {t("Last fetch: {time}", {
-              time: fetchedAt ? format(fetchedAt, series.zone, { dateStyle: "medium", timeStyle: live ? "long" : "short" }, locale)
+            <PowerChart key={`${station.id}-${source}-${live}`} series={chartSeries}
+              selection={dongleChart ? null : activeSelection}
+              onSelect={dongleChart ? () => {} : setSelection} dark={dark}
+              now={live ? now : undefined} mode={historyMode} />
+            <p className="text-sm text-muted-foreground">{chartSeries.zone} · {t("Last fetch: {time}", {
+              time: fetchedAt ? format(fetchedAt, chartSeries.zone, { dateStyle: "medium", timeStyle: live ? "long" : "short" }, locale)
                 : t("Pending first sync"),
             })}</p>
           </> : <p role="status" className="grid h-72 place-items-center text-sm text-muted-foreground sm:h-86 lg:h-100">
@@ -486,14 +541,15 @@ function Dashboard({ permissions, station, page, onExpired, dark }) {
       </Card>
       }
 
-      {page === "history" && series?.stats && <IntervalStats
+      {page === "history" && (series?.stats || dongleChart) && <IntervalStats
+        title={live && !activeSelection ? `Current readings · ${source === "dongle" ? "Dongle" : "Cloud"}` : undefined}
         stats={activeSelection ? selectionResult?.interval === activeSelection
-          ? selectionResult.stats : null : series.stats}
+          ? selectionResult.stats : null : series?.stats}
         error={selectionResult?.interval === activeSelection ? selectionResult?.error : null}
         totals={activeSelection ? selectionResult?.interval === activeSelection
-          ? selectionResult.totals : null : series.totals}
-        selection={activeSelection} zone={series.zone} live={live && !activeSelection}
-        latest={series.latest} latestFetchedAt={series.latest_fetched_at} />}
+          ? selectionResult.totals : null : series?.totals}
+        selection={activeSelection} zone={series?.zone ?? zone} live={live && !activeSelection}
+        latest={current?.latest} latestFetchedAt={current?.flow?.fetched_at} />}
 
       {page === "history" && permissions.can_refetch && <Card className="order-5 max-sm:gap-4 max-sm:py-4 sm:order-5">
         <CardContent className="max-sm:px-4 flex flex-wrap items-center gap-3">
@@ -529,6 +585,7 @@ function App() {
     const saved = localStorage.getItem("deye-theme");
     return saved === "light" || saved === "dark" ? saved : "system";
   });
+  const [source, setSource] = useState(readSource);
   const [dark, setDark] = useState(false);
   const station = session?.stations?.find(({ id }) => String(id) === stationId) ?? session?.stations?.[0];
   const onExpired = useCallback(() => setSession(null), []);
@@ -604,6 +661,17 @@ function App() {
                 {session.stations.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
               </NativeSelect>
             </div>}
+            {session && <div className="flex items-center gap-2">
+              <Label htmlFor="current-source">{t("Current source")}</Label>
+              <NativeSelect id="current-source" value={source} onChange={(event) => {
+                const next = event.target.value;
+                saveSource(next);
+                setSource(next);
+              }}>
+                <option value="cloud">{t("Cloud")}</option>
+                <option value="dongle">{t("Dongle")}</option>
+              </NativeSelect>
+            </div>}
             {session && <div className="flex items-center rounded-lg bg-muted p-1" aria-label={t("Pages")}>
               {[["flow", "Flow"], ["history", "History"]].map(([target, label]) => (
                 <a key={target} href={`/${target}`} aria-current={page === target ? "page" : undefined}
@@ -644,7 +712,7 @@ function App() {
         {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
         {session === undefined ? <p role="status">{t("Loading…")}</p>
           : session && (!session.guest || !showLogin)
-            ? <Dashboard key={station?.id} permissions={session} station={station} page={page}
+            ? <Dashboard key={station?.id} permissions={session} station={station} page={page} source={source}
                 onExpired={onExpired} dark={dark} />
             : <Login onLogin={openSession} onGuest={session?.guest
               ? () => setShowLogin(false) : continueAsGuest} guestSession={Boolean(session?.guest)} />}

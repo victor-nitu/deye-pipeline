@@ -21,6 +21,7 @@ from werkzeug.security import check_password_hash
 from . import store
 from .collector import Collector, POWER, stamp
 from .config import automation_token
+from .current import CurrentSourceError, CurrentSources
 from .source import Source
 
 LOG = logging.getLogger(__name__)
@@ -375,6 +376,7 @@ def session_secret():
 
 def create_app(service=None, start=True):
     service = service or Service()
+    current_sources = CurrentSources(flow_snapshot)
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     app = Flask(__name__, static_folder=frontend / "assets", static_url_path="/assets")
     app.secret_key = session_secret()
@@ -459,6 +461,18 @@ def create_app(service=None, start=True):
         if row is None:
             abort(404)
         return row[0]
+
+    @app.get("/api/stations/<int:station>/current")
+    def current(station):
+        access(0)
+        zone = station_zone(station)
+        try:
+            return current_sources.read(request.args.get("source", "cloud"),
+                                        database(), station, zone)
+        except ValueError as error:
+            abort(400, str(error))
+        except CurrentSourceError as error:
+            abort(503, str(error))
 
     def bounds(start, end, zone):
         try:
@@ -589,6 +603,7 @@ def create_app(service=None, start=True):
     @app.errorhandler(403)
     @app.errorhandler(404)
     @app.errorhandler(429)
+    @app.errorhandler(503)
     def http_error(error):
         return {"error": error.description}, error.code
 

@@ -37,7 +37,7 @@ function FlowNode({ x, y, icon: Icon, label, value, detail, locale, accent }) {
   </g>;
 }
 
-export function EnergyFlow({ flow, zone, loading = false, refreshing = false }) {
+export function EnergyFlow({ flow, zone, source, loading = false, refreshing = false }) {
   const { locale, t } = useLocale();
   const battery = flow?.battery;
   const soc = Number.isFinite(flow?.battery_soc)
@@ -45,7 +45,7 @@ export function EnergyFlow({ flow, zone, loading = false, refreshing = false }) 
     : null;
   return <Card className="order-1 sm:order-2 max-sm:gap-4 max-sm:py-4">
     <CardHeader className="max-sm:px-4 sm:flex sm:items-center sm:justify-between">
-      <CardTitle><h2>{t("Energy flow")}</h2></CardTitle>
+      <CardTitle><h2>{t(source === "dongle" ? "Energy flow · Dongle" : "Energy flow · Cloud")}</h2></CardTitle>
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <RefreshCw aria-hidden="true" className={`size-3 shrink-0 ${refreshing ? "animate-spin" : "invisible"}`} />
         <span role="status" aria-live="polite" className="sr-only">

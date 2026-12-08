@@ -39,7 +39,7 @@ function draw(canvas, series, points, lines, mode, locale, t) {
   const left = 55, right = width - 18, top = 27, bottom = height - 33;
   const x = (stamp) => left + (stamp - first) / (last - first) * (right - left);
   const y = (value) => bottom - (value - min) / (max - min) * (bottom - top);
-  const maxGap = Math.max(mode === "raw" ? 1200 : 900, 2 * bucket);
+  const historicalGap = Math.max(mode === "raw" ? 1200 : 900, 2 * bucket);
   context.fillStyle = color("--muted-foreground");
   context.fillText("kW", 6, 15);
   for (let tick = 0; tick <= 4; tick++) {
@@ -75,6 +75,8 @@ function draw(canvas, series, points, lines, mode, locale, t) {
         continue;
       }
       const sample = {x: x(stamp), y: y(value), stamp};
+      const maxGap = Number.isFinite(series.local_start) && previous?.stamp >= series.local_start
+        ? 3 : historicalGap;
       const from = previous && stamp - previous.stamp <= maxGap
         ? previous : sample;
       if (from !== sample) {
@@ -236,6 +238,13 @@ export function PowerChart({ series, selection, onSelect, dark, now, mode = "tot
               time: format(measuredStamp, series.zone,
                 { hour: "2-digit", minute: "2-digit", second: "2-digit" }, locale),
             })}</span>}
+          </span>
+        </span>}
+      {axis && Number.isFinite(series.local_start) && series.local_start >= series.start && series.local_start < series.end &&
+        <span aria-hidden="true" className="pointer-events-none absolute border-l border-dashed border-primary/70"
+          style={{ left: axis.x(series.local_start), top: axis.top, height: axis.bottom - axis.top }}>
+          <span className="absolute -top-5 left-1 whitespace-nowrap text-xs text-muted-foreground">
+            {t("Dongle")}
           </span>
         </span>}
       {reading && <>

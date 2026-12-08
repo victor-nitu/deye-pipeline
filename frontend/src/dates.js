@@ -23,6 +23,24 @@ export function shiftMonth(month, offset) {
 }
 
 const rangeCookie = "deye_range";
+const sourceCookie = "deye_source";
+
+export function readSource() {
+  const match = document.cookie.split(/;\s*/).find(
+    (part) => part.startsWith(sourceCookie + "="),
+  );
+  try {
+    return match && decodeURIComponent(match.slice(sourceCookie.length + 1)) === "dongle"
+      ? "dongle" : "cloud";
+  } catch {
+    return "cloud";
+  }
+}
+
+export function saveSource(source) {
+  const secure = location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${sourceCookie}=${source}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+}
 
 export function readRange() {
   const match = document.cookie.split(/;\s*/).find(

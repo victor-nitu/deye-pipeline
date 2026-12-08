@@ -6,6 +6,17 @@ The pipeline service fetches DeyeCloud data, stores successful responses in
 DuckDB, and serves production and consumption in kW. Dashboard and archive
 reads use the local database.
 
+The dashboard's **Current source** selector chooses Cloud or a local Deye
+DL1000B-WIFI dongle for the Energy flow diagram and History's Live mode.
+Dongle readings use read-only Modbus TCP on port 502 and refresh every second.
+In Live mode, the chart shows the previous six hours of Cloud history as a
+baseline and continues it with one-second dongle samples held only in the
+browser session. Both Totals and Raw data modes show that continuation.
+Outside Live mode, historical charts, today's statistics, station inventory,
+and scheduled collection continue to use DeyeCloud. The selector is saved in
+the browser's `deye_source` cookie. If a selected dongle is unreachable, the
+current readings show an error without falling back to Cloud.
+
 ## Start locally
 
 With Docker Compose running and Python 3 and curl installed, run:
@@ -129,6 +140,9 @@ Set these in a local `.env` and recreate the service after changes.
 | `HISTORY_WINDOW_SECONDS` | `3600` | Request window for timestamp-based history |
 | `DEYE_REQUESTS_PER_MINUTE` | `30` | Shared per-process budget for all DeyeCloud requests |
 | `DEYE_WATTS_PER_POWER_UNIT` | `1` | Station power conversion factor before dividing watts by 1,000 |
+| `DEYE_DONGLE_HOST` | `192.168.68.68` | Local dongle host for a single station; the pipeline container must be able to reach it on TCP 502 |
+| `DEYE_DONGLE_STATION_ID` | unset | Required with `DEYE_DONGLE_HOST` when Cloud has multiple stations |
+| `DEYE_DONGLES_JSON` | unset | JSON map of station IDs to dongle hosts for multiple mapped dongles; overrides the single host |
 | `PIPELINE_PORT` | `8080` | Published port, bound to localhost |
 | `HOST_BACKUP_DIRECTORY` | `./backups` | Private host directory for database snapshots |
 
@@ -154,6 +168,8 @@ Authenticate with `POST /api/login` using a JSON object with `user` and
 
 - `GET /api/stations`
 - `GET /api/stations/{id}/power`, optionally with `start` and `end`
+- `GET /api/stations/{id}/current?source=cloud|dongle` for current flow and
+  production/consumption readings; Dongle requires a configured station mapping
 - `GET /api/archive`, optionally with `endpoint`, `scope`, and `after`
   (the last returned digest for pagination)
 
