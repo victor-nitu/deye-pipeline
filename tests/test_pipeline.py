@@ -13,7 +13,7 @@ from pipeline import store
 from pipeline.collector import Collector, POWER
 from pipeline.scheduler import Scheduler
 from pipeline.source import DeyeAPIError, Source
-from pipeline.web import Service, create_app, energy_totals
+from pipeline.web import Service, create_app, energy_totals, flow_snapshot
 
 
 class DeyeFixture:
@@ -37,6 +37,13 @@ class DeyeFixture:
             "station/alertList": {"stationAlertItems": [], "total": 0},
             "station/latest": {"lastUpdateTime": "2026-12-01T10:00:00+02:00",
                                "generationPower": 2000, "consumptionPower": 750},
+            "device/latest": {"deviceDataList": [{"deviceSn": "example",
+                "collectionTime": "2026-12-01T10:00:00+02:00", "dataList": [
+                    {"key": key, "value": value} for key, value in {
+                        "TotalSolarPower": "2000", "TotalGridPower": "-250",
+                        "BatteryPower": "100", "UPSLoadPower": "400",
+                        "TotalConsumptionPower": "750", "SOC": "50",
+                    }.items()]}]},
             "device/alertList": {"alertList": [], "total": 0},
             POWER: {"stationDataItems": [{
                 "timeStamp": body.get("startTimestamp"),
@@ -62,6 +69,30 @@ class PipelineTests(unittest.TestCase):
         self.source = DeyeFixture()
         self.collector = Collector(self.source)
         self.collector.inventory(self.db)
+
+    def test_flow_snapshot_uses_latest_station_inverter_readings(self):
+        def payload(serial, solar, grid, battery, ups, consumption, soc):
+            readings = {
+                "TotalSolarPower": solar, "TotalGridPower": grid,
+                "BatteryPower": battery, "UPSLoadPower": ups,
+                "TotalConsumptionPower": consumption, "SOC": soc,
+            }
+            return {"deviceDataList": [{"deviceSn": serial, "collectionTime": 1796715787,
+                                        "dataList": [{"key": key, "value": str(value)}
+                                                     for key, value in readings.items()]}]}
+
+        store.archive(self.db, "device/latest", "example", {},
+                      payload("example", 500, 100, 50, 300, 400, 40), 10)
+        store.archive(self.db, "device/latest", "example", {},
+                      payload("example", 1108, 13, -492, 558, 568, 47), 20)
+        self.db.execute("INSERT INTO devices VALUES ('other', 'INVERTER', 8, '[]')")
+        store.archive(self.db, "device/latest", "other", {},
+                      payload("other", 9000, 9000, 9000, 9000, 9000, 99), 30)
+        flow = flow_snapshot(self.db, 7, "Europe/Bucharest")
+        self.assertEqual(flow, {
+            "solar": 1108, "grid": 13, "battery": -492, "battery_soc": 47,
+            "ups": 558, "home": 10, "stamp": 1796715787, "fetched_at": 20,
+        })
 
     def test_collection_checkpoints_and_private_chart(self):
         first = self.db.execute("SELECT first_stamp FROM stations").fetchone()[0]
@@ -193,7 +224,14 @@ class PipelineTests(unittest.TestCase):
             self.assertIsNone(client.post("/api/stations/7/live", json={}).json["id"])
             self.assertEqual(self.db.execute("SELECT production, consumption FROM power")
                              .fetchone(), (2, 0.75))
+            self.assertEqual(flow_snapshot(self.db, 7, "Europe/Bucharest")["home"], 350)
+            self.assertEqual(self.db.execute("SELECT count(*) FROM archive WHERE endpoint='device/latest'")
+                             .fetchone()[0], 1)
             self.assertEqual(self.db.execute("SELECT count(*) FROM refetch_requests").fetchone()[0], 0)
+            self.db.execute("UPDATE archive SET fetched_at=? WHERE endpoint='device/latest'", [now - 6])
+            stale_flow_job = client.post("/api/stations/7/live", json={}).json["id"]
+            self.assertIsNotNone(stale_flow_job)
+            service.finish(self.db, stale_flow_job, "completed")
         calls = len(self.source.calls)
         chart = client.get("/api/stations/7/power?start=2026-12-01&end=2026-12-02")
         self.assertEqual(chart.status_code, 200)

@@ -26,6 +26,59 @@ from .source import Source
 LOG = logging.getLogger(__name__)
 
 
+def flow_snapshot(db, station, zone):
+    serials = {row[0] for row in db.execute(
+        "SELECT serial FROM devices WHERE station=? AND kind='INVERTER'", [station]
+    ).fetchall()}
+    if not serials:
+        return None
+    rows = db.execute("""
+        SELECT a.payload, a.fetched_at FROM archive a
+        WHERE a.endpoint='device/latest' AND EXISTS (
+            SELECT 1 FROM devices d WHERE d.station=? AND d.kind='INVERTER'
+            AND list_contains(string_split(a.scope, ','), d.serial)
+        )
+        QUALIFY row_number() OVER (PARTITION BY a.scope ORDER BY a.fetched_at DESC)=1
+    """, [station]).fetchall()
+    devices = {}
+    for payload, fetched_at in rows:
+        for item in json.loads(payload).get("deviceDataList", []):
+            serial = item.get("deviceSn")
+            if serial in serials and (serial not in devices or fetched_at > devices[serial][1]):
+                devices[serial] = (item, fetched_at)
+    if not devices:
+        return None
+
+    fields = ("TotalSolarPower", "TotalGridPower", "BatteryPower", "UPSLoadPower",
+              "TotalConsumptionPower")
+    totals = dict.fromkeys(fields, None)
+    charge = []
+    measured = []
+    for item, _ in devices.values():
+        points = {point.get("key"): point.get("value") for point in item.get("dataList", [])}
+        for field in fields:
+            try:
+                value = float(points[field])
+            except (KeyError, TypeError, ValueError):
+                continue
+            totals[field] = (totals[field] or 0) + value
+        try:
+            charge.append(float(points["SOC"]))
+        except (KeyError, TypeError, ValueError):
+            pass
+        if item.get("collectionTime") is not None:
+            measured.append(stamp(item["collectionTime"], zone))
+    consumption = totals["TotalConsumptionPower"]
+    ups = totals["UPSLoadPower"]
+    return {
+        "solar": totals["TotalSolarPower"], "grid": totals["TotalGridPower"],
+        "battery": totals["BatteryPower"], "battery_soc": sum(charge) / len(charge) if charge else None,
+        "ups": ups, "home": max(0, consumption - ups) if consumption is not None and ups is not None else None,
+        "stamp": max(measured) if measured else None,
+        "fetched_at": max(fetched_at for _, fetched_at in devices.values()),
+    }
+
+
 def energy_totals(db, station, start, end):
     # Interpolate each pair only over its overlap with the requested interval.
     # Longer gaps are unknown, so they contribute no estimated energy.
@@ -190,11 +243,20 @@ class Service:
             if existing:
                 return existing[0]
             if kind == "live":
-                cached = db.execute("""
+                station_cached = db.execute("""
                     SELECT 1 FROM archive WHERE endpoint='station/latest' AND scope=?
                     AND fetched_at>? LIMIT 1
                 """, [str(target["station"]), now - 5]).fetchone()
-                if cached:
+                inverter_count = db.execute("""
+                    SELECT count(*) FROM devices WHERE station=? AND kind='INVERTER'
+                """, [target["station"]]).fetchone()[0]
+                fresh_inverters = db.execute("""
+                    SELECT count(DISTINCT d.serial) FROM devices d JOIN archive a
+                    ON a.endpoint='device/latest'
+                    AND list_contains(string_split(a.scope, ','), d.serial)
+                    WHERE d.station=? AND d.kind='INVERTER' AND a.fetched_at>?
+                """, [target["station"], now - 5]).fetchone()[0]
+                if station_cached and fresh_inverters == inverter_count:
                     return None
                 recent = db.execute("""
                     SELECT id FROM jobs WHERE kind='live' AND target::VARCHAR=? AND created>?
@@ -349,6 +411,8 @@ def create_app(service=None, start=True):
             abort(401)
 
     @app.get("/")
+    @app.get("/flow")
+    @app.get("/history")
     def index():
         return send_from_directory(frontend, "index.html")
 
@@ -443,7 +507,8 @@ def create_app(service=None, start=True):
                 )), "totals": totals, "fetched_at": checkpoint[0] if checkpoint else None,
                 "latest_fetched_at": latest_fetch, "pagination": pagination,
                 "latest": dict(zip(("stamp", "production", "consumption", "delta"), latest))
-                if latest else None, "solar_activity": solar_activity(db, station, zone, int(time.time())),
+                if latest else None, "flow": flow_snapshot(db, station, zone),
+                "solar_activity": solar_activity(db, station, zone, int(time.time())),
                 "covered_through": checkpoint[1] if checkpoint else None}
 
     @app.get("/api/archive")

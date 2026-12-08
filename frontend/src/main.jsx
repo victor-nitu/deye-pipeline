@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { dateKey, dayBounds, format, monthBounds, readRange, saveRange, shiftDay, shiftMonth } from "./dates";
 import { PowerChart } from "./power-chart";
+import { EnergyFlow } from "./energy-flow";
 import { defaultLocale, LocaleContext, translate, useLocale } from "./locale";
 import "./index.css";
 
@@ -76,7 +77,7 @@ function Login({ onLogin, onGuest, guestSession = false }) {
   );
 }
 
-function IntervalStats({ stats, totals, selection, zone, error, live, latest, latestFetchedAt }) {
+function IntervalStats({ title, stats, totals, selection, zone, error, live, latest, latestFetchedAt }) {
   const { locale, t } = useLocale();
   const power = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
   const signedPower = new Intl.NumberFormat(locale, {
@@ -95,10 +96,10 @@ function IntervalStats({ stats, totals, selection, zone, error, live, latest, la
   ];
 
   return (
-    <Card className={`order-2 sm:order-3 max-sm:gap-4 max-sm:py-4 ${live ? "border-production/40 bg-production/5" : ""}`}>
+    <Card className={`order-3 max-sm:gap-4 max-sm:py-4 ${live ? "border-production/40 bg-production/5" : ""}`}>
       <CardHeader className="max-sm:px-4">
         <CardTitle className="flex items-center gap-3">
-          <h2>{t(live ? "Current readings" : "Interval statistics")}</h2>
+          <h2>{t(title ?? (live ? "Current readings" : "Interval statistics"))}</h2>
           {live && <span className="rounded-full bg-production/15 px-2 py-1 text-xs text-surplus">{t("Live")}</span>}
         </CardTitle>
         {selection && <p className="text-sm text-muted-foreground">
@@ -166,7 +167,7 @@ function SolarActivityCard({ activity, zone }) {
   const hasSunTimes = activity.sunrise != null && activity.sunset != null;
 
   return (
-    <Card className="order-3 max-sm:gap-4 max-sm:py-4 sm:order-4">
+    <Card className="max-sm:gap-4 max-sm:py-4">
       <CardHeader className="max-sm:px-4">
         <CardTitle><h2>{t("Sunrise & sunset")}</h2></CardTitle>
       </CardHeader>
@@ -192,9 +193,8 @@ function SolarActivityCard({ activity, zone }) {
   );
 }
 
-function Dashboard({ permissions, onExpired, dark }) {
+function Dashboard({ permissions, station, page, onExpired, dark }) {
   const { locale, t } = useLocale();
-  const [stationId, setStationId] = useState("");
   const [range, setRange] = useState(readRange);
   const [edited, setEdited] = useState(null);
   const [series, setSeries] = useState(null);
@@ -207,7 +207,6 @@ function Dashboard({ permissions, onExpired, dark }) {
   const [message, setMessage] = useState("");
   const [job, setJob] = useState(null);
   const [revision, setRevision] = useState(0);
-  const station = permissions.stations.find(({ id }) => String(id) === stationId) ?? permissions.stations[0];
   const zone = station?.zone;
   const today = zone && dateKey(Date.now() / 1000, zone);
   const liveField = (stamp) => `${dateKey(stamp, zone)}T${new Intl.DateTimeFormat("en-GB", {
@@ -240,7 +239,8 @@ function Dashboard({ permissions, onExpired, dark }) {
       const path = `/api/stations/${station.id}`;
       const readCache = async () => {
         const currentTime = Math.floor(Date.now() / 1000);
-        const query = live ? new URLSearchParams({
+        const query = page === "flow" ? new URLSearchParams(dayBounds(dateKey(currentTime, zone)))
+          : live ? new URLSearchParams({
           start: currentTime - LIVE_HALF_WINDOW_SECONDS,
           end: currentTime + LIVE_HALF_WINDOW_SECONDS,
         })
@@ -250,13 +250,13 @@ function Dashboard({ permissions, onExpired, dark }) {
         const data = await api(`${path}/power?${query}`, { signal });
         if (!signal.aborted) {
           setSeries(data);
-          if (live) setNow(Math.floor(Date.now() / 1000));
+          if (page === "history" && live) setNow(Math.floor(Date.now() / 1000));
         }
       };
       setRefreshing(true);
       try {
         await readCache();
-        if (!live || !refreshLive || signal.aborted) return;
+        if (!refreshLive || signal.aborted) return;
         const { id } = await api(`${path}/live`, { body: {}, signal });
         if (id) {
           while (!signal.aborted) {
@@ -272,7 +272,7 @@ function Dashboard({ permissions, onExpired, dark }) {
       } catch (error) {
         if (signal.aborted) return;
         if (error.status === 401) onExpired();
-        else if (live) setLiveError(error.message);
+        else if (refreshLive) setLiveError(error.message);
         else setMessage(error.message);
       } finally {
         if (!signal.aborted) setRefreshing(false);
@@ -280,8 +280,10 @@ function Dashboard({ permissions, onExpired, dark }) {
     };
     setSeries(null);
     const refresh = async () => {
-      await load(live);
-      if (!stopped) timer = setTimeout(refresh, live ? 5000 : 60000);
+      const fastRefresh = page === "flow" || live;
+      const refreshUpstream = live || (page === "flow" && permissions.can_live);
+      await load(refreshUpstream);
+      if (!stopped) timer = setTimeout(refresh, fastRefresh ? 5000 : 60000);
     };
     refresh();
     return () => {
@@ -289,10 +291,10 @@ function Dashboard({ permissions, onExpired, dark }) {
       clearTimeout(timer);
       controller?.abort();
     };
-  }, [station?.id, permissions.can_read, range, revision, onExpired, live]);
+  }, [station?.id, permissions.can_read, permissions.can_live, range, revision, onExpired, live, page]);
 
   useEffect(() => {
-    if (!activeSelection) return;
+    if (page !== "history" || !activeSelection) return;
     const controller = new AbortController();
     const [start, end] = activeSelection;
     const query = new URLSearchParams({ start, end });
@@ -306,7 +308,7 @@ function Dashboard({ permissions, onExpired, dark }) {
         else setSelectionResult({ interval: activeSelection, error: error.message });
       });
     return () => controller.abort();
-  }, [activeSelection, series, station?.id, onExpired]);
+  }, [activeSelection, series, station?.id, onExpired, page]);
 
   useEffect(() => {
     if (!job?.id || !["queued", "running"].includes(job.state)) return;
@@ -374,22 +376,14 @@ function Dashboard({ permissions, onExpired, dark }) {
   }
 
   if (!station) return <Alert><AlertDescription>{t("No stations available yet.")}</AlertDescription></Alert>;
+  if (!permissions.can_read) return <Alert><AlertDescription>{t("Read access is disabled for this account.")}</AlertDescription></Alert>;
 
   return (
+    <>
     <div className="grid gap-3 sm:gap-5">
-      <Card className="order-4 sm:order-1 max-sm:gap-4 max-sm:py-4">
+      {page === "history" && <Card className="order-1 max-sm:gap-4 max-sm:py-4">
         <CardContent className="max-sm:px-4">
           <form onSubmit={apply} className="flex flex-wrap items-end gap-3">
-            <div className="grid gap-2">
-              <Label htmlFor="station">{t("Station")}</Label>
-              <NativeSelect id="station" value={station.id} onChange={(event) => {
-                setEdited(null);
-                setSelection(null);
-                setStationId(event.target.value);
-              }}>
-                {permissions.stations.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-              </NativeSelect>
-            </div>
             {[["start", "From"], ["end", "To"]].map(([key, label]) => (
               <div key={key} className="grid gap-2">
                 <Label htmlFor={key}>{t(label)}</Label>
@@ -404,7 +398,7 @@ function Dashboard({ permissions, onExpired, dark }) {
               aria-pressed={Boolean(!live && range.monthToDate)}
               onClick={() => selectRange({ monthToDate: true })}>{t("Month to date")}</Button>}
             {(permissions.can_live || permissions.guest) && <>
-              <Button type="button" className="max-sm:hidden"
+              <Button type="button"
                 variant={live ? "default" : "outline"} title={t("Live updates shared data for everyone.")}
                 aria-pressed={live} onClick={toggleLive}>{t("Live")}</Button>
               {permissions.guest && <span className="hidden text-xs text-muted-foreground sm:inline">
@@ -413,12 +407,22 @@ function Dashboard({ permissions, onExpired, dark }) {
             </>}
           </form>
         </CardContent>
-      </Card>
+      </Card>}
 
       {message && <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>}
-      {live && liveError && <Alert><AlertDescription>{t(liveError)}</AlertDescription></Alert>}
+      {(page === "flow" || live) && liveError && <Alert><AlertDescription>{t(liveError)}</AlertDescription></Alert>}
 
-      {permissions.can_read && <Card className="order-1 max-sm:gap-4 max-sm:py-4 sm:order-2">
+      {page === "flow" && <section className="order-1 grid gap-3 sm:order-2 sm:gap-5">
+        {refreshing && <span role="status" aria-live="polite" data-slot="refresh-status"
+          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+          <RefreshCw aria-hidden="true" className="size-3 animate-spin" /> {t("Refreshing chart…")}
+        </span>}
+        <EnergyFlow flow={series?.flow} zone={series?.zone ?? zone} loading={!series} />
+        {series?.stats && <IntervalStats title="Today's statistics" stats={series.stats}
+          totals={series.totals} zone={series.zone} />}
+      </section>}
+
+      {page === "history" && <Card className="order-2 max-sm:gap-4 max-sm:py-4">
         <CardHeader className="max-sm:px-4 gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle><h2>{live ? t("Live power") : range.monthToDate ? t("Month to date")
@@ -426,16 +430,11 @@ function Dashboard({ permissions, onExpired, dark }) {
             Date.parse(`${displayedDay}T12:00:00Z`) / 1000, "UTC",
             range.month ? { month: "long", year: "numeric" } : { dateStyle: "long" }, locale,
           )}</h2></CardTitle>
-          {(permissions.can_live || permissions.guest) && <Button type="button" className="sm:hidden"
-            variant={live ? "default" : "outline"} title={t("Live updates shared data for everyone.")}
-            aria-pressed={live} onClick={toggleLive}><Sun /> {t("Live")}</Button>}
           </div>
           {refreshing && <span role="status" aria-live="polite" data-slot="refresh-status"
             className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <RefreshCw aria-hidden="true" className="size-3 animate-spin" /> {t("Refreshing chart…")}
           </span>}
-          {(permissions.can_live || permissions.guest) &&
-            <p className="text-xs text-muted-foreground sm:hidden">{t("Live updates shared data for everyone.")}</p>}
           {!live && pagination && Object.values(pagination).some(Boolean) &&
           <nav aria-label={t("Chart period")} className="flex flex-wrap gap-2">
             {pagination.previous_month && <Button type="button" variant="outline"
@@ -475,9 +474,10 @@ function Dashboard({ permissions, onExpired, dark }) {
             {t(message ? "Chart data unavailable" : "Loading chart…")}
           </p>}
         </CardContent>
-      </Card>}
+      </Card>
+      }
 
-      {permissions.can_read && series?.stats && <IntervalStats
+      {page === "history" && series?.stats && <IntervalStats
         stats={activeSelection ? selectionResult?.interval === activeSelection
           ? selectionResult.stats : null : series.stats}
         error={selectionResult?.interval === activeSelection ? selectionResult?.error : null}
@@ -486,10 +486,7 @@ function Dashboard({ permissions, onExpired, dark }) {
         selection={activeSelection} zone={series.zone} live={live && !activeSelection}
         latest={series.latest} latestFetchedAt={series.latest_fetched_at} />}
 
-      {permissions.can_read && series?.solar_activity && <SolarActivityCard
-        activity={series.solar_activity} zone={series.zone} />}
-
-      {permissions.can_refetch && <Card className="order-5 max-sm:gap-4 max-sm:py-4 sm:order-5">
+      {page === "history" && permissions.can_refetch && <Card className="order-5 max-sm:gap-4 max-sm:py-4 sm:order-5">
         <CardContent className="max-sm:px-4 flex flex-wrap items-center gap-3">
           <Button type="button" onClick={() => refetch(false)}>{t("Refetch latest")}</Button>
           <Button type="button" variant="outline" onClick={() => refetch(true)}>{t("Repair selected interval")}</Button>
@@ -499,7 +496,15 @@ function Dashboard({ permissions, onExpired, dark }) {
         </CardContent>
       </Card>}
     </div>
+    <footer className="mt-8 border-t border-border pt-5">
+      {series?.solar_activity && <SolarActivityCard activity={series.solar_activity} zone={series.zone} />}
+    </footer>
+    </>
   );
+}
+
+function pageFromPath() {
+  return window.location.pathname === "/history" ? "history" : "flow";
 }
 
 function App() {
@@ -507,6 +512,8 @@ function App() {
     ? "ro-RO" : defaultLocale);
   const t = (key) => translate(locale, key);
   const [session, setSession] = useState(undefined);
+  const [stationId, setStationId] = useState("");
+  const [page, setPage] = useState(pageFromPath);
   const [showLogin, setShowLogin] = useState(false);
   const [error, setError] = useState("");
   const [theme, setTheme] = useState(() => {
@@ -514,6 +521,7 @@ function App() {
     return saved === "light" || saved === "dark" ? saved : "system";
   });
   const [dark, setDark] = useState(false);
+  const station = session?.stations?.find(({ id }) => String(id) === stationId) ?? session?.stations?.[0];
   const onExpired = useCallback(() => setSession(null), []);
   const openSession = async () => {
     setSession(await api("/api/stations"));
@@ -543,10 +551,23 @@ function App() {
     });
   }, []);
 
+  useEffect(() => {
+    const changed = () => setPage(pageFromPath());
+    window.addEventListener("popstate", changed);
+    return () => window.removeEventListener("popstate", changed);
+  }, []);
+
+  function navigate(event, next) {
+    event.preventDefault();
+    if (page === next) return;
+    window.history.pushState(null, "", `/${next}`);
+    setPage(next);
+  }
+
   useLayoutEffect(() => {
     document.documentElement.lang = locale;
-    document.title = translate(locale, "Solar power history");
-  }, [locale]);
+    document.title = `${translate(locale, page === "flow" ? "Flow" : "History")} · ${translate(locale, "Solar dashboard")}`;
+  }, [locale, page]);
 
   async function logout() {
     try {
@@ -564,9 +585,26 @@ function App() {
         <header className="mb-3 flex flex-wrap items-center justify-between gap-2 sm:mb-6 sm:gap-3">
           <h1 className="flex items-center gap-3 text-xl font-semibold tracking-tight sm:text-4xl">
             <Sun aria-hidden="true" className="size-7 shrink-0 text-primary sm:size-9" />
-            {t("Solar power history")}
+            {t("Solar dashboard")}
           </h1>
           <nav className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:gap-3">
+            {session?.stations?.length > 1 && <div className="flex items-center gap-2">
+              <Label htmlFor="station">{t("Station")}</Label>
+              <NativeSelect id="station" value={station.id}
+                onChange={(event) => setStationId(event.target.value)}>
+                {session.stations.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+              </NativeSelect>
+            </div>}
+            {session && <div className="flex items-center rounded-lg bg-muted p-1" aria-label={t("Pages")}>
+              {[["flow", "Flow"], ["history", "History"]].map(([target, label]) => (
+                <a key={target} href={`/${target}`} aria-current={page === target ? "page" : undefined}
+                  onClick={(event) => navigate(event, target)}
+                  className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${page === target
+                    ? "bg-secondary text-secondary-foreground" : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"}`}>
+                  {t(label)}
+                </a>
+              ))}
+            </div>}
             <div className="flex items-center gap-2">
               <Label htmlFor="language">{t("Language")}</Label>
               <NativeSelect id="language" value={locale} onChange={(event) => {
@@ -597,7 +635,8 @@ function App() {
         {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
         {session === undefined ? <p role="status">{t("Loading…")}</p>
           : session && (!session.guest || !showLogin)
-            ? <Dashboard permissions={session} onExpired={onExpired} dark={dark} />
+            ? <Dashboard key={station?.id} permissions={session} station={station} page={page}
+                onExpired={onExpired} dark={dark} />
             : <Login onLogin={openSession} onGuest={session?.guest
               ? () => setShowLogin(false) : continueAsGuest} guestSession={Boolean(session?.guest)} />}
       </main>

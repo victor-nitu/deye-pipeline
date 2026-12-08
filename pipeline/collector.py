@@ -110,6 +110,13 @@ class Collector:
     def live_power(self, db, station):
         zone = db.execute("SELECT zone FROM stations WHERE id=?", [station]).fetchone()[0]
         self.collect(db, "station/latest", str(station), {"stationId": station}, zone=zone)
+        serials = [row[0] for row in db.execute(
+            "SELECT serial FROM devices WHERE station=? AND kind='INVERTER' ORDER BY serial", [station]
+        ).fetchall()]
+        for offset in range(0, len(serials), 10):
+            group = serials[offset:offset + 10]
+            self.collect(db, "device/latest", ",".join(group),
+                         {"deviceList": group, "deviceType": "INVERTER"}, zone=zone)
 
     def inventory(self, db):
         stations = self.collect(db, "station/list", "", {}, "stationList", True)
