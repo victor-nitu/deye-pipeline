@@ -429,17 +429,14 @@ def create_app(service=None, start=True):
     @app.post("/api/stations/<int:station>/live")
     def live_power(station):
         access(0)
-        if session.get("guest"):
-            abort(403)
         station_zone(station)
         if request.get_json() != {}:
             abort(400)
-        return {"id": service.queue(database(), "live", session["user"], {"station": station})}, 202
+        return {"id": service.queue(database(), "live", session.get("user", "guest"),
+                                    {"station": station})}, 202
 
     @app.get("/api/jobs/<job_id>")
     def job(job_id):
-        if session.get("guest"):
-            abort(403)
         row = database().execute("SELECT kind, state, detail FROM jobs WHERE id=?", [job_id]).fetchone()
         if row is None:
             abort(404)

@@ -199,7 +199,7 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
 
   return (
     <div className="relative">
-      <canvas ref={canvas} className="block h-86 w-full cursor-crosshair touch-pan-y sm:h-100" role="img"
+      <canvas ref={canvas} className="block h-72 w-full cursor-crosshair touch-pan-y sm:h-86 lg:h-100" role="img"
         aria-label={t("Power chart label")}
         onPointerDown={begin} onPointerMove={move} onPointerUp={finish}
         onPointerLeave={() => setPointer(null)} onPointerCancel={cancel} onLostPointerCapture={cancel} />

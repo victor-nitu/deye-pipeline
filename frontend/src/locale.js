@@ -15,6 +15,7 @@ const romanian = {
   "Sign out": "Deconectare",
   "Continue as guest": "Continuă ca vizitator",
   "Back to dashboard": "Înapoi la panou",
+  "Live updates shared data for everyone.": "Actualizarea în direct schimbă datele comune pentru toți utilizatorii.",
   "Username": "Nume de utilizator",
   "Password": "Parolă",
   "Check your username and password.": "Verifică numele de utilizator și parola.",

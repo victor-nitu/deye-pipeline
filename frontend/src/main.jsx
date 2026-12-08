@@ -92,8 +92,8 @@ function IntervalStats({ stats, totals, selection, zone, error, live, latest }) 
   ];
 
   return (
-    <Card className={live ? "border-production/40 bg-production/5" : undefined}>
-      <CardHeader>
+    <Card className={`order-2 sm:order-3 max-sm:gap-4 max-sm:py-4 ${live ? "border-production/40 bg-production/5" : ""}`}>
+      <CardHeader className="max-sm:px-4">
         <CardTitle className="flex items-center gap-3">
           <h2>{t(live ? "Current readings" : "Interval statistics")}</h2>
           {live && <span className="rounded-full bg-production/15 px-2 py-1 text-xs text-surplus">{t("Live")}</span>}
@@ -105,7 +105,7 @@ function IntervalStats({ stats, totals, selection, zone, error, live, latest }) 
           {t("Measured {time}", { time: format(latest.stamp, zone, { dateStyle: "medium", timeStyle: "medium" }, locale) })}
         </p>}
       </CardHeader>
-      <CardContent>
+      <CardContent className="max-sm:px-4">
         {(live ? latest : stats) ? <><dl className={`grid grid-cols-2 gap-4 sm:grid-cols-3 ${live ? "" : "lg:grid-cols-5"}`}>
           {metrics.map(([label, value, delta]) => (
             <div key={label} className="rounded-lg bg-muted p-3">
@@ -280,6 +280,14 @@ function Dashboard({ permissions, onExpired, dark }) {
     setMessage("");
   }
 
+  function toggleLive() {
+    setSelection(null);
+    setEdited(null);
+    setMessage("");
+    setLiveError("");
+    setLive((value) => !value);
+  }
+
   function apply(event) {
     event.preventDefault();
     if (!fields.start || !fields.end || fields.start >= fields.end) {
@@ -308,9 +316,9 @@ function Dashboard({ permissions, onExpired, dark }) {
   if (!station) return <Alert><AlertDescription>{t("No stations available yet.")}</AlertDescription></Alert>;
 
   return (
-    <div className="grid gap-5">
-      <Card>
-        <CardContent>
+    <div className="grid gap-3 sm:gap-5">
+      <Card className="order-3 sm:order-1 max-sm:gap-4 max-sm:py-4">
+        <CardContent className="max-sm:px-4">
           <form onSubmit={apply} className="flex flex-wrap items-end gap-3">
             <div className="grid gap-2">
               <Label htmlFor="station">{t("Station")}</Label>
@@ -335,14 +343,9 @@ function Dashboard({ permissions, onExpired, dark }) {
               variant={!live && range.monthToDate ? "secondary" : "outline"}
               aria-pressed={Boolean(!live && range.monthToDate)}
               onClick={() => selectRange({ monthToDate: true })}>{t("Month to date")}</Button>}
-            {permissions.can_live && <Button type="button" variant={live ? "default" : "outline"}
-              aria-pressed={live} onClick={() => {
-                setSelection(null);
-                setEdited(null);
-                setMessage("");
-                setLiveError("");
-                setLive(!live);
-              }}>{t("Live")}</Button>}
+            {permissions.can_live && <Button type="button" className="max-sm:hidden"
+              variant={live ? "default" : "outline"} title={t("Live updates shared data for everyone.")}
+              aria-pressed={live} onClick={toggleLive}>{t("Live")}</Button>}
           </form>
         </CardContent>
       </Card>
@@ -350,13 +353,20 @@ function Dashboard({ permissions, onExpired, dark }) {
       {message && <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>}
       {live && liveError && <Alert><AlertDescription>{t(liveError)}</AlertDescription></Alert>}
 
-      {permissions.can_read && <Card>
-        <CardHeader className="gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
+      {permissions.can_read && <Card className="order-1 max-sm:gap-4 max-sm:py-4 sm:order-2">
+        <CardHeader className="max-sm:px-4 gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle><h2>{live ? t("Live power") : range.monthToDate ? t("Month to date")
             : range.start ? t("Custom interval") : displayedDay && format(
             Date.parse(`${displayedDay}T12:00:00Z`) / 1000, "UTC",
             range.month ? { month: "long", year: "numeric" } : { dateStyle: "long" }, locale,
           )}</h2></CardTitle>
+          {(permissions.can_live || permissions.guest) && <Button type="button" className="sm:hidden"
+            variant={live ? "default" : "outline"} title={t("Live updates shared data for everyone.")}
+            aria-pressed={live} onClick={toggleLive}><Sun /> {t("Live")}</Button>}
+          </div>
+          {(permissions.can_live || permissions.guest) &&
+            <p className="text-xs text-muted-foreground sm:hidden">{t("Live updates shared data for everyone.")}</p>}
           {!live && pagination && Object.values(pagination).some(Boolean) &&
           <nav aria-label={t("Chart period")} className="flex flex-wrap gap-2">
             {pagination.previous_month && <Button type="button" variant="outline"
@@ -377,7 +387,7 @@ function Dashboard({ permissions, onExpired, dark }) {
             </Button>}
           </nav>}
         </CardHeader>
-        <CardContent>
+        <CardContent className="max-sm:px-4">
           <div className="flex flex-wrap gap-4 text-sm">
             <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-production" />{t("Production")}</span>
             <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-consumption" />{t("Consumption")}</span>
@@ -392,7 +402,7 @@ function Dashboard({ permissions, onExpired, dark }) {
               time: fetchedAt ? format(fetchedAt, series.zone, { dateStyle: "medium", timeStyle: "short" }, locale)
                 : t("Pending first sync"),
             })}</p>
-          </> : <p role="status" className="grid h-86 place-items-center text-sm text-muted-foreground">
+          </> : <p role="status" className="grid h-72 place-items-center text-sm text-muted-foreground sm:h-86 lg:h-100">
             {t(message ? "Chart data unavailable" : "Loading chart…")}
           </p>}
         </CardContent>
@@ -407,8 +417,8 @@ function Dashboard({ permissions, onExpired, dark }) {
         selection={activeSelection} zone={series.zone} live={live && !activeSelection}
         latest={series.latest} />}
 
-      {permissions.can_refetch && <Card>
-        <CardContent className="flex flex-wrap items-center gap-3">
+      {permissions.can_refetch && <Card className="order-4 max-sm:gap-4 max-sm:py-4">
+        <CardContent className="max-sm:px-4 flex flex-wrap items-center gap-3">
           <Button type="button" onClick={() => refetch(false)}>{t("Refetch latest")}</Button>
           <Button type="button" variant="outline" onClick={() => refetch(true)}>{t("Repair selected interval")}</Button>
           {job && <span role="status" className="text-sm text-muted-foreground">
@@ -478,13 +488,13 @@ function App() {
 
   return (
     <LocaleContext.Provider value={locale}>
-      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-7 sm:py-12">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="flex items-center gap-3 text-2xl font-semibold tracking-tight sm:text-4xl">
+      <main className="mx-auto max-w-6xl px-3 py-4 sm:px-7 sm:py-12">
+        <header className="mb-3 flex flex-wrap items-center justify-between gap-2 sm:mb-6 sm:gap-3">
+          <h1 className="flex items-center gap-3 text-xl font-semibold tracking-tight sm:text-4xl">
             <Sun aria-hidden="true" className="size-7 shrink-0 text-primary sm:size-9" />
             {t("Solar power history")}
           </h1>
-          <nav className="flex flex-wrap items-center gap-3">
+          <nav className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:gap-3">
             <div className="flex items-center gap-2">
               <Label htmlFor="language">{t("Language")}</Label>
               <NativeSelect id="language" value={locale} onChange={(event) => {
