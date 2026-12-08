@@ -93,6 +93,7 @@ const romanian = {
   "Loading chart…": "Se încarcă graficul…",
   "Current readings": "Măsurători curente",
   "Interval statistics": "Statistici pentru interval",
+  "Selected interval": "Interval selectat",
   "Measured {time}": "Măsurat la {time}",
   "Fetched {time}": "Preluat la {time}",
   "Average production": "Producție medie",

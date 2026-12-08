@@ -96,15 +96,18 @@ function IntervalStats({ title, stats, totals, selection, zone, error, live, lat
     ["Peak consumption", stats?.peak_consumption],
     ["Average delta", stats?.average_delta, true],
   ];
+  const intervalLabel = selection?.map((stamp) => format(stamp, zone,
+    { dateStyle: "medium", timeStyle: "medium" }, locale)).join(" – ");
 
   return (
     <CollapsibleCard id={id} open={open} onToggle={onToggle} className={`order-3 ${live ? "border-production/40 bg-production/5" : ""}`}
-      title={<span className="flex items-center gap-3"><h2>{t(title ?? (live ? "Current readings" : "Interval statistics"))}</h2>
-        {live && <span className="rounded-full bg-production/15 px-2 py-1 text-xs text-surplus">{t("Live")}</span>}</span>}>
+      title={<span className="grid gap-1"><span className="flex items-center gap-3">
+        <h2>{t(title ?? (live ? "Current readings" : "Interval statistics"))}</h2>
+        {live && <span className="rounded-full bg-production/15 px-2 py-1 text-xs text-surplus">{t("Live")}</span>}
+      </span>{intervalLabel && <span className="text-xs font-normal text-muted-foreground">
+        {t("Selected interval")}: {intervalLabel}
+      </span>}</span>}>
       <div className="grid gap-2 pb-3">
-        {selection && <p className="text-sm text-muted-foreground">
-          {selection.map((stamp) => format(stamp, zone, { dateStyle: "medium", timeStyle: "medium" }, locale)).join(" – ")}
-        </p>}
         {live && <div className="text-sm text-muted-foreground">
           {latest && <p>{t("Measured {time}", {
             time: format(latest.stamp, zone, { dateStyle: "medium", timeStyle: "long" }, locale),
@@ -186,7 +189,7 @@ function SolarActivityCard({ activity, zone, open, onToggle }) {
   );
 }
 
-function Dashboard({ permissions, station, page, source, onExpired, dark }) {
+function Dashboard({ permissions, station, page, source, live, onLiveChange, onExpired, dark }) {
   const { locale, t } = useLocale();
   const [range, setRange] = useState(readRange);
   const [edited, setEdited] = useState(null);
@@ -200,7 +203,6 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
   const panelOpen = (id) => panels[id] ?? true;
   const onPanelToggle = (id, open) => setPanels((previous) => previous[id] === open ? previous : { ...previous, [id]: open });
   useEffect(() => savePanels(panels), [panels]);
-  const [live, setLive] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [liveError, setLiveError] = useState("");
@@ -232,6 +234,13 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
     : live ? series?.latest_fetched_at ?? series?.fetched_at : series?.fetched_at;
   const activeSelection = series && selection && selection[0] >= series.start &&
     selection[1] <= series.end ? selection : null;
+
+  useEffect(() => {
+    setSelection(null);
+    setEdited(null);
+    setMessage("");
+    setLiveError("");
+  }, [live]);
 
   useEffect(() => {
     if (!station || !permissions.can_read || (page !== "flow" && !live)) return;
@@ -379,21 +388,13 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
   }, [job, onExpired]);
 
   function selectRange(next) {
-    setLive(false);
+    onLiveChange(false);
     setLiveError("");
     setSelection(null);
     setRange(next);
     saveRange(next);
     setEdited(null);
     setMessage("");
-  }
-
-  function toggleLive() {
-    setSelection(null);
-    setEdited(null);
-    setMessage("");
-    setLiveError("");
-    setLive((value) => !value);
   }
 
   function apply(event) {
@@ -475,11 +476,6 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
                   onClick={() => setHistoryMode(mode)}>{t(label)}</Button>
               ))}
             </div>
-            {(permissions.can_live || permissions.guest) && <Button type="button" size="sm"
-              variant={live ? "default" : "outline"} title={t(source === "dongle"
-                ? "Dongle live samples stay in this browser session."
-                : "Live updates shared data for everyone.")}
-              aria-pressed={live} onClick={toggleLive}>{t("Live")}</Button>}
           </div>
           {!live && pagination && Object.values(pagination).some(Boolean) &&
           <nav aria-label={t("Chart period")} className="flex flex-wrap gap-2">
@@ -538,7 +534,8 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
         error={selectionResult?.interval === activeSelection ? selectionResult?.error : null}
         totals={activeSelection ? selectionResult?.interval === activeSelection
           ? selectionResult.totals : null : series?.totals}
-        selection={activeSelection} zone={series?.zone ?? zone} live={live && !activeSelection}
+        selection={activeSelection ?? (!live && series ? [series.start, series.end] : null)}
+        zone={series?.zone ?? zone} live={live && !activeSelection}
         latest={current?.latest} latestFetchedAt={current?.flow?.fetched_at}
         id="history-stats" open={panelOpen("history-stats")} onToggle={onPanelToggle} />}
 
@@ -579,11 +576,12 @@ function App() {
     return saved === "light" || saved === "dark" ? saved : "system";
   });
   const [source, setSource] = useState(readSource);
+  const [live, setLive] = useState(false);
   const [dark, setDark] = useState(false);
   const settingsDialog = useRef(null);
   const station = session?.stations?.find(({ id }) => String(id) === stationId) ?? session?.stations?.[0];
   const selectedSource = sourceForStation(source, station?.id, session?.dongle_stations);
-  const onExpired = useCallback(() => setSession(null), []);
+  const onExpired = useCallback(() => { setSession(null); setLive(false); }, []);
   const openSession = async () => {
     setSession(await api("/api/stations"));
     setShowLogin(false);
@@ -634,6 +632,7 @@ function App() {
     try {
       await api("/api/logout", { body: {} });
       setSession(null);
+      setLive(false);
       setError("");
     } catch (failure) {
       setError(failure.message);
@@ -657,7 +656,7 @@ function App() {
             {session?.stations?.length > 1 && <div className="flex items-center gap-2">
               <Label htmlFor="station">{t("Station")}</Label>
               <NativeSelect id="station" value={station.id}
-                onChange={(event) => setStationId(event.target.value)}>
+                onChange={(event) => { setStationId(event.target.value); setLive(false); }}>
                 {session.stations.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
               </NativeSelect>
             </div>}
@@ -671,6 +670,11 @@ function App() {
                 </a>
               ))}
             </div>}
+            {page === "history" && session && (session.can_live || session.guest) && <Button type="button" size="sm"
+              variant={live ? "default" : "outline"} title={t(selectedSource === "dongle"
+                ? "Dongle live samples stay in this browser session."
+                : "Live updates shared data for everyone.")}
+              aria-pressed={live} onClick={() => setLive((value) => !value)}>{t("Live")}</Button>}
             <Button variant="outline" size="icon" type="button" aria-pressed={dark}
               aria-label={t(dark ? "Switch to light theme" : "Switch to dark theme")}
               title={t(dark ? "Switch to light theme" : "Switch to dark theme")}
@@ -731,7 +735,7 @@ function App() {
         {session === undefined ? <p role="status">{t("Loading…")}</p>
           : session && (!session.guest || !showLogin)
             ? <Dashboard key={station?.id} permissions={session} station={station} page={page} source={selectedSource}
-                onExpired={onExpired} dark={dark} />
+                live={live} onLiveChange={setLive} onExpired={onExpired} dark={dark} />
             : <Login onLogin={openSession} onGuest={session?.guest
               ? () => setShowLogin(false) : continueAsGuest} guestSession={Boolean(session?.guest)} />}
       </main>
