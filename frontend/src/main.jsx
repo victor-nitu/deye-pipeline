@@ -117,9 +117,10 @@ function IntervalStats({ stats, totals, selection, zone, error, live, latest }) 
         </p>}
         {totals && <>
           <h3 className="mt-5 text-sm font-semibold">Estimated energy totals</h3>
-          <dl className="mt-2 grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <dl className="mt-2 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             {[["Production", totals.production], ["Consumption", totals.consumption],
-              ["Delta", totals.delta, true], ["Energy bill savings", totals.savings]].map(([label, value, delta]) => (
+              ["Delta", totals.delta, true], ["Energy bill savings", totals.savings],
+              ["Solar surplus", totals.surplus]].map(([label, value, delta]) => (
               <div key={label} className="rounded-lg bg-muted p-3">
                 <dt className="text-sm text-muted-foreground">{label}</dt>
                 <dd className={`mt-1 text-lg font-semibold tabular-nums ${
@@ -129,7 +130,8 @@ function IntervalStats({ stats, totals, selection, zone, error, live, latest }) 
             ))}
           </dl>
           <p className="mt-2 text-sm text-muted-foreground">
-            Savings estimate solar energy used as it was generated. Gaps longer than 15 minutes are excluded.
+            Savings estimate solar energy used as it was generated. Surplus is solar production above
+            simultaneous consumption. Gaps longer than 15 minutes are excluded.
           </p>
         </>}
         </> : <p role="status">{live ? "No readings available yet." : error ?? "Loading selection statistics…"}</p>}

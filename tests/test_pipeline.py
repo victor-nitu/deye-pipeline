@@ -136,14 +136,18 @@ class PipelineTests(unittest.TestCase):
             (8, 1600, 100, 100),
         ])
         self.assertEqual(energy_totals(self.db, 7, 1300, 2800), {
-            "production": 0.375, "consumption": 0.25, "delta": 0.125, "savings": 0.25,
+            "production": 0.375, "consumption": 0.25, "delta": 0.125,
+            "savings": 0.25, "surplus": 0.125,
         })
         self.assertEqual(energy_totals(self.db, 7, 1700, 2700), {
-            "production": None, "consumption": None, "delta": None, "savings": None,
+            "production": None, "consumption": None, "delta": None,
+            "savings": None, "surplus": None,
         })
         self.assertIsNone(energy_totals(self.db, 7, 2800, 3400)["delta"])
         self.assertIsNone(energy_totals(self.db, 7, 2800, 3400)["savings"])
+        self.assertIsNone(energy_totals(self.db, 7, 2800, 3400)["surplus"])
         self.assertAlmostEqual(energy_totals(self.db, 7, 1000, 1600)["savings"], 0.375)
+        self.assertAlmostEqual(energy_totals(self.db, 7, 1000, 1600)["surplus"], 0.125)
 
     def test_page_failure_keeps_checkpoint_unadvanced(self):
         original = self.source.fetch

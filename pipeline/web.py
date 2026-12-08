@@ -26,7 +26,7 @@ LOG = logging.getLogger(__name__)
 def energy_totals(db, station, start, end):
     # Interpolate each pair only over its overlap with the requested interval.
     # Longer gaps are unknown, so they contribute no estimated energy.
-    production, consumption, savings = db.execute("""
+    production, consumption, savings, surplus = db.execute("""
         WITH samples AS (
             SELECT stamp, production, consumption,
                    lag(stamp) OVER readings AS previous_stamp,
@@ -69,10 +69,12 @@ def energy_totals(db, station, start, end):
         )
         SELECT sum(mean_production * hours), sum(mean_consumption * hours),
                sum(CASE WHEN mean_surplus IS NOT NULL
-                   THEN greatest(0, mean_production - mean_surplus) * hours END)
+                   THEN greatest(0, mean_production - mean_surplus) * hours END),
+               sum(mean_surplus * hours)
         FROM solar_surplus
     """, [station, start, end, start, end]).fetchone()
     return {"production": production, "consumption": consumption, "savings": savings,
+            "surplus": surplus,
             "delta": production - consumption if production is not None and consumption is not None
             else None}
 
