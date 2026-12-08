@@ -449,11 +449,13 @@ def create_app(service=None, start=True):
     def stations():
         flags = access()
         is_guest = bool(session.get("guest"))
+        rows = database().execute("SELECT id, name, zone FROM stations ORDER BY name").fetchall()
+        station_ids = [row[0] for row in rows]
         return {"can_read": flags[0], "can_refetch": flags[1],
                 "can_live": bool(flags[0]) and not is_guest,
                 "guest": is_guest,
-                "stations": [{"id": item[0], "name": item[1], "zone": item[2]} for item in
-                             database().execute("SELECT id, name, zone FROM stations ORDER BY name").fetchall()]
+                "dongle_stations": current_sources.config.available(station_ids) if flags[0] else [],
+                "stations": [{"id": item[0], "name": item[1], "zone": item[2]} for item in rows]
                 if any(flags) else []}
 
     def station_zone(station):

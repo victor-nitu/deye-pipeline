@@ -85,6 +85,7 @@ class CurrentTests(unittest.TestCase):
             client = create_app(service, start=False).test_client()
         self.assertEqual(client.get("/api/stations/7/current?source=dongle").status_code, 401)
         client.post("/api/login", json={"user": "reader", "password": "password"})
+        self.assertEqual(client.get("/api/stations").json["dongle_stations"], [7])
         self.assertEqual(client.get("/api/stations/7/current?source=cloud").json["latest"]
                          ["production"], 1.5)
         with patch("pipeline.current.socket.create_connection", side_effect=OSError("offline")):

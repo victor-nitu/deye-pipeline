@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ArrowRight, ChevronsLeft, ChevronsRight, LogOut, RefreshCw, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronsLeft, ChevronsRight, LogOut, RefreshCw, Sun } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { dateKey, dayBounds, format, monthBounds, readRange, readSource, saveRange, saveSource, shiftDay, shiftMonth } from "./dates";
+import { dateKey, dayBounds, format, monthBounds, readRange, readSource, saveRange, saveSource, shiftDay, shiftMonth, sourceForStation } from "./dates";
 import { PowerChart, powerSeries } from "./power-chart";
 import { EnergyFlow } from "./energy-flow";
 import { appendDongleSample, DONGLE_LIVE_WINDOW_SECONDS, dongleLiveSeries } from "./live-series";
@@ -431,35 +431,27 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
   return (
     <>
     <div className="grid gap-3 sm:gap-5">
-      {page === "history" && <Card className="order-1 max-sm:gap-4 max-sm:py-4">
-        <CardContent className="max-sm:px-4">
-          <form onSubmit={apply} className="flex flex-wrap items-end gap-3">
+      {page === "history" && <details className="group order-1 rounded-xl border bg-card px-4 py-2 shadow-sm">
+        <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
+          <span>{t("Filters")}</span>
+          <ChevronDown aria-hidden="true" className="size-4 text-muted-foreground transition-transform group-open:rotate-180" />
+        </summary>
+        <form onSubmit={apply} className="flex flex-wrap items-end gap-2 border-t pt-3 pb-1">
             {[["start", "From"], ["end", "To"]].map(([key, label]) => (
-              <div key={key} className="grid gap-2">
-                <Label htmlFor={key}>{t(label)}</Label>
-                <Input id={key} type="datetime-local" step={live ? 1 : 60} value={fields[key] ?? ""} readOnly={live}
+              <div key={key} className="grid gap-1">
+                <Label htmlFor={key} className="text-xs">{t(label)}</Label>
+                <Input id={key} className="h-8 text-sm" type="datetime-local" step={live ? 1 : 60} value={fields[key] ?? ""} readOnly={live}
                   onChange={(event) => setEdited({ ...fields, [key]: event.target.value })} />
               </div>
             ))}
-            {permissions.can_read && <Button type="submit" disabled={live}>{t("Apply")}</Button>}
-            {permissions.can_read && <Button type="button" variant="outline" onClick={() => selectRange({})}>{t("Today")}</Button>}
-            {permissions.can_read && <Button type="button"
+            {permissions.can_read && <Button size="sm" type="submit" disabled={live}>{t("Apply")}</Button>}
+            {permissions.can_read && <Button size="sm" type="button" variant="outline" onClick={() => selectRange({})}>{t("Today")}</Button>}
+            {permissions.can_read && <Button size="sm" type="button"
               variant={!live && range.monthToDate ? "secondary" : "outline"}
               aria-pressed={Boolean(!live && range.monthToDate)}
               onClick={() => selectRange({ monthToDate: true })}>{t("Month to date")}</Button>}
-            {(permissions.can_live || permissions.guest) && <>
-              <Button type="button"
-                variant={live ? "default" : "outline"} title={t(source === "dongle"
-                  ? "Dongle live samples stay in this browser session."
-                  : "Live updates shared data for everyone.")}
-                aria-pressed={live} onClick={toggleLive}>{t("Live")}</Button>
-              {permissions.guest && source === "cloud" && <span className="hidden text-xs text-muted-foreground sm:inline">
-                {t("Live updates shared data for everyone.")}
-              </span>}
-            </>}
-          </form>
-        </CardContent>
-      </Card>}
+        </form>
+      </details>}
 
       {message && <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>}
       {(page === "flow" || live) && liveError && <Alert><AlertDescription>{t(liveError)}</AlertDescription></Alert>}
@@ -481,13 +473,20 @@ function Dashboard({ permissions, station, page, source, onExpired, dark }) {
             range.month ? { month: "long", year: "numeric" } : { dateStyle: "long" }, locale,
           )}</h2></CardTitle>
           </div>
-          <div className="inline-flex rounded-lg border border-border bg-muted p-1" role="group" aria-label={t("Chart data")}>
-            {[["totals", "Totals"], ["raw", "Raw data"]].map(([mode, label]) => (
-              <Button key={mode} type="button" size="sm" aria-pressed={historyMode === mode}
-                variant={historyMode === mode ? "default" : "ghost"}
-                className={historyMode === mode ? "shadow-sm" : "text-muted-foreground hover:text-foreground"}
-                onClick={() => setHistoryMode(mode)}>{t(label)}</Button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-border bg-muted p-1" role="group" aria-label={t("Chart data")}>
+              {[["totals", "Totals"], ["raw", "Raw data"]].map(([mode, label]) => (
+                <Button key={mode} type="button" size="sm" aria-pressed={historyMode === mode}
+                  variant={historyMode === mode ? "default" : "ghost"}
+                  className={historyMode === mode ? "shadow-sm" : "text-muted-foreground hover:text-foreground"}
+                  onClick={() => setHistoryMode(mode)}>{t(label)}</Button>
+              ))}
+            </div>
+            {(permissions.can_live || permissions.guest) && <Button type="button" size="sm"
+              variant={live ? "default" : "outline"} title={t(source === "dongle"
+                ? "Dongle live samples stay in this browser session."
+                : "Live updates shared data for everyone.")}
+              aria-pressed={live} onClick={toggleLive}>{t("Live")}</Button>}
           </div>
           {!live && pagination && Object.values(pagination).some(Boolean) &&
           <nav aria-label={t("Chart period")} className="flex flex-wrap gap-2">
@@ -588,6 +587,7 @@ function App() {
   const [source, setSource] = useState(readSource);
   const [dark, setDark] = useState(false);
   const station = session?.stations?.find(({ id }) => String(id) === stationId) ?? session?.stations?.[0];
+  const selectedSource = sourceForStation(source, station?.id, session?.dongle_stations);
   const onExpired = useCallback(() => setSession(null), []);
   const openSession = async () => {
     setSession(await api("/api/stations"));
@@ -663,7 +663,7 @@ function App() {
             </div>}
             {session && <div className="flex items-center gap-2">
               <Label htmlFor="current-source">{t("Current source")}</Label>
-              <NativeSelect id="current-source" value={source} onChange={(event) => {
+              <NativeSelect id="current-source" value={selectedSource} onChange={(event) => {
                 const next = event.target.value;
                 saveSource(next);
                 setSource(next);
@@ -712,7 +712,7 @@ function App() {
         {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
         {session === undefined ? <p role="status">{t("Loading…")}</p>
           : session && (!session.guest || !showLogin)
-            ? <Dashboard key={station?.id} permissions={session} station={station} page={page} source={source}
+            ? <Dashboard key={station?.id} permissions={session} station={station} page={page} source={selectedSource}
                 onExpired={onExpired} dark={dark} />
             : <Login onLogin={openSession} onGuest={session?.guest
               ? () => setShowLogin(false) : continueAsGuest} guestSession={Boolean(session?.guest)} />}

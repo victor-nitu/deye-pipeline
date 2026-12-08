@@ -30,11 +30,15 @@ export function readSource() {
     (part) => part.startsWith(sourceCookie + "="),
   );
   try {
-    return match && decodeURIComponent(match.slice(sourceCookie.length + 1)) === "dongle"
-      ? "dongle" : "cloud";
+    const value = match && decodeURIComponent(match.slice(sourceCookie.length + 1));
+    return value === "cloud" || value === "dongle" ? value : null;
   } catch {
-    return "cloud";
+    return null;
   }
+}
+
+export function sourceForStation(preference, stationId, dongleStations = []) {
+  return preference ?? (dongleStations.includes(stationId) ? "dongle" : "cloud");
 }
 
 export function saveSource(source) {

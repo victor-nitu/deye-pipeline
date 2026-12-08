@@ -32,6 +32,7 @@ const romanian = {
   "Station": "Stație",
   "From": "De la",
   "To": "Până la",
+  "Filters": "Filtre",
   "Apply": "Aplică",
   "Today": "Astăzi",
   "Month to date": "Luna în curs",
