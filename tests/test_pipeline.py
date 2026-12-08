@@ -10,6 +10,7 @@ from werkzeug.security import generate_password_hash
 
 from pipeline import store
 from pipeline.collector import Collector, POWER
+from pipeline.scheduler import Scheduler
 from pipeline.web import Service, create_app, energy_totals
 
 
@@ -227,6 +228,41 @@ class PipelineTests(unittest.TestCase):
         })
         self.assertEqual(self.db.execute("SELECT through FROM coverage WHERE endpoint='device/historyRaw'")
                          .fetchone()[0], first + 90000)
+
+    def test_scheduler_queues_startup_jobs_then_observes_each_cadence(self):
+        service = Service.__new__(Service)
+        service.db = self.db
+        service.jobs_lock = threading.Lock()
+        service.wake = threading.Event()
+        client = create_app(service, start=False).test_client()
+        token = Path(self.temp.name) / "backup-token"
+        token.write_text("test-token")
+        headers = {"Authorization": "Bearer test-token"}
+
+        def request(route, method):
+            response = client.open(route, method=method, headers=headers)
+            self.assertIn(response.status_code, (200, 202))
+            return response.json
+
+        with patch.dict("os.environ", {"BACKUP_TOKEN_FILE": str(token),
+                                      "LIVE_SYNC_SECONDS": "900", "DAILY_SYNC_SECONDS": "86400"}):
+            scheduler = Scheduler()
+            scheduler.request = request
+            self.assertEqual(client.post("/internal/sync/telemetry").status_code, 401)
+            scheduler.tick(100)
+            inventory = service.take(self.db, "inventory")[0]
+            telemetry = service.take(self.db, "telemetry")[0]
+            self.assertEqual(request("/internal/sync/telemetry", "POST")["id"], telemetry)
+            self.assertEqual(client.get(f"/api/jobs/{telemetry}").status_code, 401)
+            service.finish(self.db, inventory, "completed")
+            service.finish(self.db, telemetry, "completed")
+            scheduler.tick(899)
+            self.assertIsNone(service.take(self.db, "telemetry"))
+            scheduler.tick(900)
+            self.assertNotEqual(service.take(self.db, "telemetry")[0], telemetry)
+            self.assertIsNone(service.take(self.db, "inventory"))
+            scheduler.tick(86400)
+            self.assertNotEqual(service.take(self.db, "inventory")[0], inventory)
 
     def test_backup_restore_preserves_checkpoints_and_quarantines(self):
         self.db.execute("INSERT INTO coverage VALUES ('test', '7', 123, 123)")

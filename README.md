@@ -1,10 +1,10 @@
 # DeyeCloud pipeline
 
-A private DeyeCloud archive and solar power dashboard. One Docker Compose
-service schedules DeyeCloud reads, stores complete successful responses in
+A private DeyeCloud archive and solar power dashboard. The Docker Compose
+scheduler queues collection jobs on startup and at the configured intervals.
+The pipeline service fetches DeyeCloud data, stores successful responses in
 DuckDB, and serves production and consumption in kW. Dashboard and archive
-reads use the local database. Only scheduled syncs and authorized refetch jobs
-call DeyeCloud.
+reads use the local database.
 
 ## Start locally
 
@@ -78,6 +78,11 @@ Set these in a local `.env` and recreate the service after changes.
 | `DEYE_WATTS_PER_POWER_UNIT` | `1` | Station power conversion factor before dividing watts by 1,000 |
 | `PIPELINE_PORT` | `8080` | Published port, bound to localhost |
 | `HOST_BACKUP_DIRECTORY` | `./backups` | Private host directory for database snapshots |
+
+The scheduler uses the existing automation token in `secrets/backup-token`
+to submit jobs over the Compose network. Check its schedule with
+`docker compose logs scheduler` and collection failures with
+`docker compose logs pipeline`.
 
 The collector discovers accessible stations and their associated devices.
 It archives the documented inventory, latest readings, timestamped history,

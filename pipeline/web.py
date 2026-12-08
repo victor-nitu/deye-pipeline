@@ -111,14 +111,14 @@ class Service:
         atexit.register(owner.__exit__, None, None, None)
         self.db = duckdb.connect(str(store.DB))
         self.db.execute(store.SCHEMA)
+        self.db.execute("UPDATE jobs SET state='queued' WHERE state='running' "
+                        "AND kind IN ('telemetry', 'inventory')")
         self.db.execute("UPDATE jobs SET state='failed', detail='Service restarted' WHERE state='running'")
         self.jobs_lock = threading.Lock()
         self.wake = threading.Event()
         self.collector = Collector(Source())
-        self.live_seconds = int(os.getenv("LIVE_SYNC_SECONDS", "900"))
-        self.daily_seconds = int(os.getenv("DAILY_SYNC_SECONDS", "86400"))
-        if min(self.live_seconds, self.daily_seconds, self.collector.window) <= 0:
-            raise ValueError("Sync intervals and history window must be positive")
+        if self.collector.window <= 0:
+            raise ValueError("History window must be positive")
 
     def start(self):
         for target in (self.collect_loop, self.backup_loop):
@@ -157,6 +157,9 @@ class Service:
                     return recent[0]
                 db.execute("DELETE FROM jobs WHERE kind='live' AND created<? "
                            "AND state IN ('completed', 'failed')", [now - 3600])
+            if kind in ("telemetry", "inventory"):
+                db.execute("DELETE FROM jobs WHERE kind=? AND created<? "
+                           "AND state IN ('completed', 'failed')", [kind, now - 7 * 86400])
             job_id = uuid4().hex
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, 'queued', NULL)",
                        [job_id, kind, owner, encoded, now])
@@ -191,69 +194,50 @@ class Service:
                     self.finish(db, job[0], "failed", "See service logs")
 
     def collect_loop(self):
-        live_due = daily_due = 0
-        live = reports = active = None
+        active = {}
         with self.db.cursor() as db:
             while True:
-                now = time.time()
-                job = self.take(db, "live")
-                if job:
+                live = self.take(db, "live")
+                if live:
                     try:
-                        self.collector.live_power(db, json.loads(job[1])["station"])
-                        self.finish(db, job[0], "completed")
+                        self.collector.live_power(db, json.loads(live[1])["station"])
+                        self.finish(db, live[0], "completed")
                     except Exception:
                         LOG.exception("Live power refresh failed")
-                        self.finish(db, job[0], "failed", "Live refresh failed. Showing saved readings.")
-                if now >= daily_due:
-                    try:
-                        self.collector.inventory(db)
-                    except Exception:
-                        LOG.exception("Inventory sync failed")
-                        daily_due = now + min(self.daily_seconds, self.live_seconds)
-                    else:
-                        reports = self.collector.sync(db, reports=True)
-                        daily_due = (now // self.daily_seconds + 1) * self.daily_seconds
-                if live is None and now >= live_due:
-                    live = self.collector.sync(db)
-                    live_due = (now // self.live_seconds + 1) * self.live_seconds
-                if live is not None:
-                    live = self.step(live, "Live sync")
-                    continue
-                if reports is not None:
-                    reports = self.step(reports, "Historical reports")
-                    continue
-                if active is None:
-                    job = self.take(db, "refetch")
+                        self.finish(db, live[0], "failed", "Live refresh failed. Showing saved readings.")
+                if "inventory" not in active:
+                    job = self.take(db, "inventory")
                     if job:
-                        target = json.loads(job[1])
-                        bounds = target.get("bounds")
-                        active = (job[0], self.collector.sync(db, target["station"],
-                                                             bounds, latest=bounds is None))
-                if active is not None:
-                    job_id, steps = active
-                    try:
-                        next(steps)
-                    except StopIteration:
-                        self.finish(db, job_id, "completed")
-                        active = None
-                    except Exception:
-                        LOG.exception("Refetch failed")
-                        self.finish(db, job_id, "failed", "See service logs")
-                        active = None
-                    continue
-                self.wake.wait(min(1, max(0, min(live_due, daily_due) - time.time())))
-                self.wake.clear()
-
-    @staticmethod
-    def step(iteration, description):
-        try:
-            next(iteration)
-        except StopIteration:
-            return None
-        except Exception:
-            LOG.exception("%s failed", description)
-            return None
-        return iteration
+                        try:
+                            self.collector.inventory(db)
+                            active["inventory"] = (job[0], self.collector.sync(db, reports=True))
+                        except Exception:
+                            LOG.exception("Inventory sync failed")
+                            self.finish(db, job[0], "failed", "See service logs")
+                for kind in ("telemetry", "inventory", "refetch"):
+                    if kind not in active and kind != "inventory":
+                        job = self.take(db, kind)
+                        if job:
+                            target = json.loads(job[1])
+                            interval = target.get("bounds")
+                            steps = self.collector.sync(db, target.get("station"), interval,
+                                                        latest=kind == "refetch" and interval is None)
+                            active[kind] = (job[0], steps)
+                    if kind in active:
+                        job_id, steps = active[kind]
+                        try:
+                            next(steps)
+                        except StopIteration:
+                            self.finish(db, job_id, "completed")
+                            del active[kind]
+                        except Exception:
+                            LOG.exception("%s job failed", kind)
+                            self.finish(db, job_id, "failed", "See service logs")
+                            del active[kind]
+                        break
+                else:
+                    self.wake.wait(1)
+                    self.wake.clear()
 
 
 def session_secret():
@@ -306,7 +290,7 @@ def create_app(service=None, start=True):
             abort(403)
         return user
 
-    def backup_access():
+    def automation_access():
         path = Path(os.getenv("BACKUP_TOKEN_FILE", "/run/secrets/backup_token"))
         expected = path.read_text().strip() if path.is_file() else ""
         if not expected or not secrets.compare_digest(
@@ -442,17 +426,24 @@ def create_app(service=None, start=True):
         row = database().execute("SELECT kind, state, detail FROM jobs WHERE id=?", [job_id]).fetchone()
         if row is None:
             abort(404)
-        if row[0] == "backup":
-            backup_access()
+        if row[0] in ("backup", "telemetry", "inventory"):
+            automation_access()
         elif row[0] == "live":
             access(0)
         else:
             access(1)
         return {"state": row[1], "detail": row[2]}
 
+    @app.post("/internal/sync/<kind>")
+    def queue_sync(kind):
+        automation_access()
+        if kind not in ("telemetry", "inventory"):
+            abort(404)
+        return {"id": service.queue(database(), kind, "scheduler", {})}, 202
+
     @app.post("/internal/backup")
     def queue_backup():
-        backup_access()
+        automation_access()
         return {"id": service.queue(database(), "backup", "cron", {})}, 202
 
     @app.errorhandler(400)

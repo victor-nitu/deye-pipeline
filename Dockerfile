@@ -1,3 +1,9 @@
+FROM python:3.13-slim AS scheduler
+WORKDIR /app
+COPY pipeline/scheduler.py .
+ENV PYTHONUNBUFFERED=1
+CMD ["python", "scheduler.py"]
+
 FROM node:24-slim AS frontend
 WORKDIR /app/frontend
 COPY frontend/package*.json ./

@@ -8,8 +8,6 @@ services:
       DEYE_BUSINESS_INVENTORY: ${DEYE_BUSINESS_INVENTORY:-0}
       HISTORY_START: ${HISTORY_START:-}
       STATION_TIMEZONE: ${STATION_TIMEZONE:-Europe/Bucharest}
-      LIVE_SYNC_SECONDS: ${LIVE_SYNC_SECONDS:-900}
-      DAILY_SYNC_SECONDS: ${DAILY_SYNC_SECONDS:-86400}
       SYNC_OVERLAP_SECONDS: ${SYNC_OVERLAP_SECONDS:-600}
       HISTORY_WINDOW_SECONDS: ${HISTORY_WINDOW_SECONDS:-3600}
       DEYE_REQUESTS_PER_MINUTE: ${DEYE_REQUESTS_PER_MINUTE:-30}
@@ -24,6 +22,18 @@ services:
     secrets:
       - deye
       - backup_token
+    restart: unless-stopped
+  scheduler:
+    build:
+      context: .
+      target: scheduler
+    environment:
+      LIVE_SYNC_SECONDS: ${LIVE_SYNC_SECONDS:-900}
+      DAILY_SYNC_SECONDS: ${DAILY_SYNC_SECONDS:-86400}
+    secrets:
+      - backup_token
+    depends_on:
+      - pipeline
     restart: unless-stopped
 secrets:
   deye:
