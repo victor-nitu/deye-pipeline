@@ -30,7 +30,7 @@ async function api(path, { body, signal } = {}) {
   return result;
 }
 
-function Login({ onLogin }) {
+function Login({ onLogin, onGuest, guestSession = false }) {
   const { t } = useLocale();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,6 +64,9 @@ function Login({ onLogin }) {
           </div>
           {message && <Alert variant="destructive"><AlertDescription>{t(message)}</AlertDescription></Alert>}
           <Button disabled={busy}>{t(busy ? "Signing in…" : "Sign in")}</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={onGuest}>
+            {t(guestSession ? "Back to dashboard" : "Continue as guest")}
+          </Button>
         </form>
       </CardContent>
     </Card>
@@ -332,7 +335,7 @@ function Dashboard({ permissions, onExpired, dark }) {
               variant={!live && range.monthToDate ? "secondary" : "outline"}
               aria-pressed={Boolean(!live && range.monthToDate)}
               onClick={() => selectRange({ monthToDate: true })}>{t("Month to date")}</Button>}
-            {permissions.can_read && <Button type="button" variant={live ? "default" : "outline"}
+            {permissions.can_live && <Button type="button" variant={live ? "default" : "outline"}
               aria-pressed={live} onClick={() => {
                 setSelection(null);
                 setEdited(null);
@@ -422,6 +425,7 @@ function App() {
     ? "ro-RO" : defaultLocale);
   const t = (key) => translate(locale, key);
   const [session, setSession] = useState(undefined);
+  const [showLogin, setShowLogin] = useState(false);
   const [error, setError] = useState("");
   const [theme, setTheme] = useState(() => {
     const saved = localStorage.getItem("deye-theme");
@@ -429,7 +433,14 @@ function App() {
   });
   const [dark, setDark] = useState(false);
   const onExpired = useCallback(() => setSession(null), []);
-  const openSession = async () => setSession(await api("/api/stations"));
+  const openSession = async () => {
+    setSession(await api("/api/stations"));
+    setShowLogin(false);
+  };
+  const continueAsGuest = async () => {
+    await api("/api/guest", { body: {} });
+    await openSession();
+  };
 
   useLayoutEffect(() => {
     const system = window.matchMedia("(prefers-color-scheme: dark)");
@@ -497,13 +508,16 @@ function App() {
                 <option value="system">{t("System")}</option>
               </NativeSelect>
             </div>
-            {session && <Button variant="outline" type="button" onClick={logout}><LogOut /> {t("Sign out")}</Button>}
+            {session && !session.guest && <Button variant="outline" type="button" onClick={logout}><LogOut /> {t("Sign out")}</Button>}
+            {session?.guest && !showLogin && <Button variant="outline" type="button" onClick={() => setShowLogin(true)}>{t("Sign in")}</Button>}
           </nav>
         </header>
         {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
-        {session === undefined ? <p role="status">{t("Loading…")}</p> : session
-          ? <Dashboard permissions={session} onExpired={onExpired} dark={dark} />
-          : <Login onLogin={openSession} />}
+        {session === undefined ? <p role="status">{t("Loading…")}</p>
+          : session && (!session.guest || !showLogin)
+            ? <Dashboard permissions={session} onExpired={onExpired} dark={dark} />
+            : <Login onLogin={openSession} onGuest={session?.guest
+              ? () => setShowLogin(false) : continueAsGuest} guestSession={Boolean(session?.guest)} />}
       </main>
     </LocaleContext.Provider>
   );

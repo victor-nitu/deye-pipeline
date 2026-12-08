@@ -13,6 +13,8 @@ const romanian = {
   "Sign in": "Autentificare",
   "Signing in…": "Se autentifică…",
   "Sign out": "Deconectare",
+  "Continue as guest": "Continuă ca vizitator",
+  "Back to dashboard": "Înapoi la panou",
   "Username": "Nume de utilizator",
   "Password": "Parolă",
   "Check your username and password.": "Verifică numele de utilizator și parola.",

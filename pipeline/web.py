@@ -283,6 +283,10 @@ def create_app(service=None, start=True):
             g.db.close()
 
     def access(flag=None):
+        if session.get("guest"):
+            if flag == 1:
+                abort(403)
+            return True, False
         user = database().execute("SELECT can_read, can_refetch FROM users WHERE name=?",
                                   [session.get("user")]).fetchone()
         if user is None:
@@ -316,6 +320,12 @@ def create_app(service=None, start=True):
         session["user"] = body["user"]
         return {"ok": True}
 
+    @app.post("/api/guest")
+    def guest():
+        session.clear()
+        session["guest"] = True
+        return {"ok": True}
+
     @app.post("/api/logout")
     def logout():
         request.get_json()
@@ -325,7 +335,10 @@ def create_app(service=None, start=True):
     @app.get("/api/stations")
     def stations():
         flags = access()
+        is_guest = bool(session.get("guest"))
         return {"can_read": flags[0], "can_refetch": flags[1],
+                "can_live": bool(flags[0]) and not is_guest,
+                "guest": is_guest,
                 "stations": [{"id": item[0], "name": item[1], "zone": item[2]} for item in
                              database().execute("SELECT id, name, zone FROM stations ORDER BY name").fetchall()]
                 if any(flags) else []}
@@ -416,6 +429,8 @@ def create_app(service=None, start=True):
     @app.post("/api/stations/<int:station>/live")
     def live_power(station):
         access(0)
+        if session.get("guest"):
+            abort(403)
         station_zone(station)
         if request.get_json() != {}:
             abort(400)
@@ -423,6 +438,8 @@ def create_app(service=None, start=True):
 
     @app.get("/api/jobs/<job_id>")
     def job(job_id):
+        if session.get("guest"):
+            abort(403)
         row = database().execute("SELECT kind, state, detail FROM jobs WHERE id=?", [job_id]).fetchone()
         if row is None:
             abort(404)
