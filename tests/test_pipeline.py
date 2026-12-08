@@ -85,6 +85,7 @@ class PipelineTests(unittest.TestCase):
                       payload("example", 500, 100, 50, 300, 400, 40), 10)
         store.archive(self.db, "device/latest", "example", {},
                       payload("example", 1108, 13, -492, 558, 568, 47), 20)
+        self.db.execute("INSERT INTO stations VALUES (8, 'Other', 'Europe/Bucharest', 0)")
         self.db.execute("INSERT INTO devices VALUES ('other', 'INVERTER', 8, '[]')")
         store.archive(self.db, "device/latest", "other", {},
                       payload("other", 9000, 9000, 9000, 9000, 9000, 99), 30)
@@ -93,6 +94,13 @@ class PipelineTests(unittest.TestCase):
             "solar": 1108, "grid": 13, "battery": -492, "battery_soc": 47,
             "ups": 558, "home": 10, "stamp": 1796715787, "fetched_at": 20,
         })
+        self.collector.backfill_flow_power(self.db)
+        self.assertEqual(self.db.execute("""
+            SELECT battery, home, grid, solar, ups FROM flow_power
+            WHERE station=7 ORDER BY stamp DESC LIMIT 1
+        """).fetchone(), (-492, 10, 13, 1108, 558))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM flow_power WHERE station=8")
+                         .fetchone()[0], 1)
 
     def test_collection_checkpoints_and_private_chart(self):
         first = self.db.execute("SELECT first_stamp FROM stations").fetchone()[0]
@@ -238,6 +246,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(chart.json["latest"], {
             "stamp": 1796112000, "production": 2, "consumption": 0.75, "delta": 1.25,
         })
+        self.assertEqual(chart.json["raw_points"], [[1796112000, 0.1, 0.35, -0.25, 2.0, 0.4]])
         self.assertEqual(len(self.source.calls), calls)
         with patch("time.time", return_value=now + 60):
             self.assertNotEqual(client.post("/api/stations/7/live", json={}).json["id"], job_id)

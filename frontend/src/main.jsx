@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { dateKey, dayBounds, format, monthBounds, readRange, saveRange, shiftDay, shiftMonth } from "./dates";
-import { PowerChart } from "./power-chart";
+import { PowerChart, powerSeries } from "./power-chart";
 import { EnergyFlow } from "./energy-flow";
 import { defaultLocale, LocaleContext, translate, useLocale } from "./locale";
 import "./index.css";
@@ -198,6 +198,7 @@ function Dashboard({ permissions, station, page, onExpired, dark }) {
   const [range, setRange] = useState(readRange);
   const [edited, setEdited] = useState(null);
   const [series, setSeries] = useState(null);
+  const [historyMode, setHistoryMode] = useState("totals");
   const [live, setLive] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
@@ -428,10 +429,14 @@ function Dashboard({ permissions, station, page, onExpired, dark }) {
             range.month ? { month: "long", year: "numeric" } : { dateStyle: "long" }, locale,
           )}</h2></CardTitle>
           </div>
-          {refreshing && <span role="status" aria-live="polite" data-slot="refresh-status"
-            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <RefreshCw aria-hidden="true" className="size-3 animate-spin" /> {t("Refreshing chart…")}
-          </span>}
+          <div className="inline-flex rounded-lg border border-border bg-muted p-1" role="group" aria-label={t("Chart data")}>
+            {[["totals", "Totals"], ["raw", "Raw data"]].map(([mode, label]) => (
+              <Button key={mode} type="button" size="sm" aria-pressed={historyMode === mode}
+                variant={historyMode === mode ? "default" : "ghost"}
+                className={historyMode === mode ? "shadow-sm" : "text-muted-foreground hover:text-foreground"}
+                onClick={() => setHistoryMode(mode)}>{t(label)}</Button>
+            ))}
+          </div>
           {!live && pagination && Object.values(pagination).some(Boolean) &&
           <nav aria-label={t("Chart period")} className="flex flex-wrap gap-2">
             {pagination.previous_month && <Button type="button" variant="outline"
@@ -451,18 +456,25 @@ function Dashboard({ permissions, station, page, onExpired, dark }) {
               {t("Next month")} <ChevronsRight />
             </Button>}
           </nav>}
+          <div role="status" aria-live="polite" data-slot="refresh-status"
+            className="flex h-4 w-full items-center justify-end text-xs text-muted-foreground">
+            {refreshing && <><RefreshCw aria-hidden="true" className="mr-1.5 size-3 animate-spin" />
+              {t("Refreshing chart…")}</>}
+          </div>
         </CardHeader>
         <CardContent className="max-sm:px-4">
-          <div className="flex flex-wrap gap-4 text-sm">
-            <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-production" />{t("Production")}</span>
-            <span className="flex items-center gap-2"><i className="h-1 w-4 rounded-full bg-consumption" />{t("Consumption")}</span>
+          <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+            {powerSeries[historyMode].map(({label, color}) => <span key={label} className="flex items-center gap-2">
+              <i aria-hidden="true" className="h-1 w-4 rounded-full" style={{ backgroundColor: `var(${color})` }} />
+              {t(label)}
+            </span>)}
           </div>
           {series ? <>
             <p className="mt-2 text-sm text-muted-foreground">
               {t("Drag across the chart to select an interval. Click to reset.")}
             </p>
             <PowerChart key={station.id} series={series} selection={activeSelection}
-              onSelect={setSelection} dark={dark} now={live ? now : undefined} />
+              onSelect={setSelection} dark={dark} now={live ? now : undefined} mode={historyMode} />
             <p className="text-sm text-muted-foreground">{series.zone} · {t("Last fetch: {time}", {
               time: fetchedAt ? format(fetchedAt, series.zone, { dateStyle: "medium", timeStyle: live ? "long" : "short" }, locale)
                 : t("Pending first sync"),

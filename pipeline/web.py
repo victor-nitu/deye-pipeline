@@ -217,6 +217,7 @@ class Service:
         self.jobs_lock = threading.Lock()
         self.wake = threading.Event()
         self.collector = Collector(Source())
+        self.collector.backfill_flow_power(self.db)
         if self.collector.window <= 0:
             raise ValueError("History window must be positive")
 
@@ -482,6 +483,18 @@ def create_app(service=None, start=True):
             SELECT min(stamp), avg(production), avg(consumption) FROM power
             WHERE station=? AND stamp>=? AND stamp<? GROUP BY (stamp-?) // ? ORDER BY 1
             """, [station, start, end, start, width]).fetchall()
+            raw_rows = db.execute("""
+                WITH inverter_buckets AS (
+                    SELECT serial, (stamp-?) // ? AS bucket, min(stamp) AS first_stamp,
+                           avg(battery) AS battery, avg(home) AS home,
+                           avg(grid) AS grid, avg(solar) AS solar, avg(ups) AS ups
+                    FROM flow_power WHERE station=? AND stamp>=? AND stamp<?
+                    GROUP BY serial, bucket
+                )
+                SELECT min(first_stamp), sum(battery)/1000, sum(home)/1000,
+                       sum(grid)/1000, sum(solar)/1000, sum(ups)/1000
+                FROM inverter_buckets GROUP BY bucket ORDER BY bucket
+            """, [start, width, station, start, end]).fetchall()
             stats = db.execute("""
                 SELECT avg(production), max(production), avg(consumption), max(consumption),
                        avg(production - consumption), count(production - consumption)
@@ -501,7 +514,7 @@ def create_app(service=None, start=True):
             SELECT max(fetched_at) FROM archive WHERE endpoint='station/latest' AND scope=?
         """, [str(station)]).fetchone()[0]
         return {"zone": zone, "start": start, "end": end, "bucket_seconds": width,
-                "points": rows, "stats": dict(zip(
+                "points": rows, "raw_points": raw_rows, "stats": dict(zip(
                     ("average_production", "peak_production", "average_consumption",
                      "peak_consumption", "average_delta", "paired_readings"), stats
                 )), "totals": totals, "fetched_at": checkpoint[0] if checkpoint else None,

@@ -82,6 +82,8 @@ class Collector:
                 if timestamp is not None and any(latest.get(key) is not None for key in
                                                  ("generationPower", "consumptionPower")):
                     self.save_power(db, int(scope), stamp(timestamp, zone), latest)
+            elif endpoint == "device/latest":
+                self.save_flow_power(db, pages[0][1])
             if through is not None:
                 db.execute("""
                     INSERT INTO coverage VALUES (?, ?, ?, ?)
@@ -106,6 +108,60 @@ class Collector:
                 production = coalesce(excluded.production, power.production),
                 consumption = coalesce(excluded.consumption, power.consumption)
         """, [station, timestamp, production, consumption])
+
+    @staticmethod
+    def flow_devices(db):
+        return {serial: (station, zone) for serial, station, zone in db.execute("""
+            SELECT d.serial, d.station, s.zone FROM devices d JOIN stations s ON s.id=d.station
+            WHERE d.kind='INVERTER'
+        """).fetchall()}
+
+    def save_flow_power(self, db, payload, devices=None):
+        devices = devices if devices is not None else self.flow_devices(db)
+        for item in payload.get("deviceDataList", []):
+            device = devices.get(item.get("deviceSn"))
+            if not device or item.get("collectionTime") is None:
+                continue
+            station, zone = device
+            readings = {point.get("key"): point.get("value") for point in item.get("dataList", [])}
+
+            def value(key):
+                try:
+                    return float(readings[key])
+                except (KeyError, TypeError, ValueError):
+                    return None
+
+            solar = value("TotalSolarPower")
+            grid = value("TotalGridPower")
+            battery = value("BatteryPower")
+            ups = value("UPSLoadPower")
+            consumption = value("TotalConsumptionPower")
+            if all(number is None for number in (solar, grid, battery, ups, consumption)):
+                continue
+            home = max(0, consumption - ups) if consumption is not None and ups is not None else None
+            db.execute("""
+                INSERT INTO flow_power VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (station, serial, stamp) DO UPDATE SET
+                    battery=coalesce(excluded.battery, flow_power.battery),
+                    home=coalesce(excluded.home, flow_power.home),
+                    grid=coalesce(excluded.grid, flow_power.grid),
+                    solar=coalesce(excluded.solar, flow_power.solar),
+                    ups=coalesce(excluded.ups, flow_power.ups)
+            """, [station, item["deviceSn"], stamp(item["collectionTime"], zone),
+                  battery, home, grid, solar, ups])
+
+    def backfill_flow_power(self, db):
+        if db.execute("SELECT 1 FROM flow_power LIMIT 1").fetchone():
+            return
+        devices = self.flow_devices(db)
+        if not devices:
+            return
+        with db.cursor() as archived:
+            archived.execute("SELECT payload FROM archive WHERE endpoint='device/latest'")
+            while batch := archived.fetchmany(500):
+                with transaction(db):
+                    for (payload,) in batch:
+                        self.save_flow_power(db, json.loads(payload), devices)
 
     def live_power(self, db, station):
         zone = db.execute("SELECT zone FROM stations WHERE id=?", [station]).fetchone()[0]

@@ -43,6 +43,10 @@ const romanian = {
   "Pages": "Pagini",
   "Today's statistics": "Statisticile zilei",
   "Power history": "Istoricul puterii",
+  "Chart data": "Datele graficului",
+  "Totals": "Totaluri",
+  "Raw data": "Date brute",
+  "Raw power chart label": "Puterea bateriei, a locuinței, a rețelei, a panourilor solare și a consumatorilor UPS, în kilowați",
   "Charts": "Grafice",
   "Solar": "Solar",
   "Grid": "Rețea",
@@ -108,6 +112,7 @@ const romanian = {
 
 const english = {
   "Power chart label": "Production and consumption power in kilowatts",
+  "Raw power chart label": "Battery, home, grid, solar and UPS power in kilowatts",
   "energyTotalsNote": "Savings estimate solar energy used as it was generated. Surplus is solar production above simultaneous consumption. Gaps longer than 15 minutes are excluded.",
 };
 

@@ -2,14 +2,23 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { format } from "./dates";
 import { useLocale } from "./locale";
 
-const powerLines = [
-  {index: 1, color: "--production"},
-  {index: 2, color: "--consumption"},
-];
+export const powerSeries = {
+  totals: [
+    {index: 1, label: "Production", color: "--production"},
+    {index: 2, label: "Consumption", color: "--consumption"},
+  ],
+  raw: [
+    {index: 1, label: "Battery", color: "--battery"},
+    {index: 2, label: "Home load", color: "--home"},
+    {index: 3, label: "Grid", color: "--grid"},
+    {index: 4, label: "Solar", color: "--solar"},
+    {index: 5, label: "UPS load", color: "--ups"},
+  ],
+};
 
-function draw(canvas, series, locale, t) {
+function draw(canvas, series, points, lines, mode, locale, t) {
   if (canvas.clientWidth === 0) return null;
-  const {points, start: first, end: last, zone, bucket_seconds: bucket} = series;
+  const {start: first, end: last, zone, bucket_seconds: bucket} = series;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   const scale = window.devicePixelRatio || 1;
@@ -20,8 +29,7 @@ function draw(canvas, series, locale, t) {
   const color = (property) => style.getPropertyValue(property).trim();
   context.scale(scale, scale);
   context.font = "12px system-ui";
-  const values = points.flatMap(([, production, consumption]) => [production, consumption])
-    .filter(Number.isFinite);
+  const values = points.flatMap((point) => lines.map(({index}) => point[index])).filter(Number.isFinite);
   const min = Math.min(0, ...values);
   const max = Math.max(min + 0.1, ...values);
   const decimals = max - min < 1 ? 2 : 1;
@@ -31,6 +39,7 @@ function draw(canvas, series, locale, t) {
   const left = 55, right = width - 18, top = 27, bottom = height - 33;
   const x = (stamp) => left + (stamp - first) / (last - first) * (right - left);
   const y = (value) => bottom - (value - min) / (max - min) * (bottom - top);
+  const maxGap = Math.max(mode === "raw" ? 1200 : 900, 2 * bucket);
   context.fillStyle = color("--muted-foreground");
   context.fillText("kW", 6, 15);
   for (let tick = 0; tick <= 4; tick++) {
@@ -54,7 +63,7 @@ function draw(canvas, series, locale, t) {
   if (!values.length) {
     context.fillText(t("No readings for this interval"), left + 10, top + 24);
   }
-  for (const line of powerLines) {
+  for (const line of lines) {
     context.strokeStyle = context.fillStyle = color(line.color);
     context.lineWidth = 2;
     let previous;
@@ -66,7 +75,7 @@ function draw(canvas, series, locale, t) {
         continue;
       }
       const sample = {x: x(stamp), y: y(value), stamp};
-      const from = previous && stamp - previous.stamp <= Math.max(900, 2 * bucket)
+      const from = previous && stamp - previous.stamp <= maxGap
         ? previous : sample;
       if (from !== sample) {
         context.beginPath();
@@ -81,11 +90,12 @@ function draw(canvas, series, locale, t) {
   return {left, right, top, bottom, x, y};
 }
 
-function nearestAxisReading(y, points, position) {
+function nearestAxisReading(y, points, lines, position) {
   let nearest;
   let best = Infinity;
   for (const point of points) {
-    for (const value of [point[1], point[2]]) {
+    for (const {index} of lines) {
+      const value = point[index];
       if (!Number.isFinite(value)) continue;
       const distance = Math.abs(y - position(value));
       if (distance < best) {
@@ -97,11 +107,11 @@ function nearestAxisReading(y, points, position) {
   return nearest;
 }
 
-function nearestTimeReading(x, points, position) {
+function nearestTimeReading(x, points, lines, position) {
   let nearest;
   let best = Infinity;
   for (const point of points) {
-    if (!Number.isFinite(point[1]) && !Number.isFinite(point[2])) continue;
+    if (!lines.some(({index}) => Number.isFinite(point[index]))) continue;
     const distance = Math.abs(x - position(point[0]));
     if (distance < best) {
       best = distance;
@@ -118,8 +128,10 @@ function powerLabel(value, locale, signed = false) {
   }).format(value) + " kW";
 }
 
-export function PowerChart({ series, selection, onSelect, dark, now }) {
+export function PowerChart({ series, selection, onSelect, dark, now, mode = "totals" }) {
   const { locale, t } = useLocale();
+  const lines = powerSeries[mode];
+  const points = (mode === "raw" ? series.raw_points : series.points) ?? [];
   const canvas = useRef(null);
   const gesture = useRef(null);
   const [axis, setAxis] = useState(null);
@@ -127,12 +139,12 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
   const [preview, setPreview] = useState(null);
   useLayoutEffect(() => {
     const element = canvas.current;
-    const redraw = () => setAxis(draw(element, series, locale, t));
+    const redraw = () => setAxis(draw(element, series, points, lines, mode, locale, t));
     const observer = new ResizeObserver(redraw);
     observer.observe(element);
     redraw();
     return () => observer.disconnect();
-  }, [series, dark, locale, t]);
+  }, [series, points, lines, mode, dark, locale, t]);
 
   let reading;
   let latestHover = false;
@@ -144,9 +156,9 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
     hoverY = pointer.y - bounds.top;
     if (hoverX >= 0 && hoverX <= axis.right && hoverY >= axis.top && hoverY <= axis.bottom) {
       reading = hoverX < axis.left
-        ? nearestAxisReading(hoverY, series.points, axis.y)
-        : nearestTimeReading(hoverX, series.points, axis.x);
-      if (series.latest && Number.isFinite(now) && Math.abs(hoverX - axis.x(now)) <= 8) {
+        ? nearestAxisReading(hoverY, points, lines, axis.y)
+        : nearestTimeReading(hoverX, points, lines, axis.x);
+      if (mode === "totals" && series.latest && Number.isFinite(now) && Math.abs(hoverX - axis.x(now)) <= 8) {
         reading = [series.latest.stamp, series.latest.production, series.latest.consumption];
         latestHover = true;
       }
@@ -157,6 +169,8 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
     ? Math.round((production - consumption) * 1000) / 1000 : NaN;
   const deltaColor = delta > 0 ? "text-emerald-300" : delta < 0 ? "text-red-300" : "";
   const tooltipX = reading && hoverX + 225 > axis.right ? hoverX - 220 : hoverX + 12;
+  const tooltipHeight = mode === "raw" ? 160 : 100;
+  const measuredStamp = mode === "raw" ? series.flow?.stamp : series.latest?.stamp;
   const highlight = preview ?? selection;
 
   function timeAt(clientX) {
@@ -205,7 +219,7 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
   return (
     <div className="relative">
       <canvas ref={canvas} className="block h-72 w-full cursor-crosshair touch-pan-y sm:h-86 lg:h-100" role="img"
-        aria-label={t("Power chart label")}
+        aria-label={t(mode === "raw" ? "Raw power chart label" : "Power chart label")}
         onPointerDown={begin} onPointerMove={move} onPointerUp={finish}
         onPointerLeave={() => setPointer(null)} onPointerCancel={cancel} onLostPointerCapture={cancel} />
       {axis && highlight && <span aria-hidden="true" data-slot="chart-selection"
@@ -218,8 +232,8 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
           <span className="absolute left-1 top-0 whitespace-nowrap rounded bg-card px-1 text-xs font-medium text-surplus">
             <span className="block">{t("Now")} · {format(now, series.zone,
               { hour: "2-digit", minute: "2-digit", second: "2-digit" }, locale)}</span>
-            {series.latest && <span className="block text-muted-foreground">{t("Measured {time}", {
-              time: format(series.latest.stamp, series.zone,
+            {measuredStamp && <span className="block text-muted-foreground">{t("Measured {time}", {
+              time: format(measuredStamp, series.zone,
                 { hour: "2-digit", minute: "2-digit", second: "2-digit" }, locale),
             })}</span>}
           </span>
@@ -228,7 +242,7 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
         <span aria-hidden="true" className="pointer-events-none absolute border-l border-dashed border-production/60"
           style={{ left: axis.x(stamp), top: axis.top, height: axis.bottom - axis.top }} />
         <div role="tooltip" className="pointer-events-none absolute min-w-48 rounded-lg bg-tooltip px-3 py-2 text-sm text-tooltip-foreground shadow-lg"
-          style={{ left: Math.max(0, tooltipX), top: Math.min(hoverY + 12, axis.bottom - 82) }}>
+          style={{ left: Math.max(0, tooltipX), top: Math.max(axis.top, Math.min(hoverY + 12, axis.bottom - tooltipHeight)) }}>
           <div className="mb-1 text-xs opacity-80">{format(stamp, series.zone, {
             dateStyle: "medium", timeStyle: "long",
           }, locale)}</div>
@@ -236,9 +250,13 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
             {t("Fetched {time}", { time: format(series.latest_fetched_at, series.zone,
               { dateStyle: "medium", timeStyle: "long" }, locale) })}
           </div>}
-          <div>{t("Production")} · {powerLabel(production, locale)}</div>
-          <div>{t("Consumption")} · {powerLabel(consumption, locale)}</div>
-          <div className={`mt-1 font-semibold ${deltaColor}`}>{t("Delta")} · {powerLabel(delta, locale, true)}</div>
+          {lines.map(({index, label, color}) => <div key={label} className="flex items-center gap-1.5">
+            <i aria-hidden="true" className="size-2 rounded-full" style={{ backgroundColor: `var(${color})` }} />
+            {t(label)} · {powerLabel(reading[index], locale)}
+          </div>)}
+          {mode === "totals" && <div className={`mt-1 font-semibold ${deltaColor}`}>
+            {t("Delta")} · {powerLabel(delta, locale, true)}
+          </div>}
         </div>
       </>}
     </div>

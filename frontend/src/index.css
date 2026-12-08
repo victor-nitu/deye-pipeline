@@ -51,6 +51,11 @@
   --deficit: #9d2637;
   --tooltip: #182b25;
   --tooltip-foreground: #f3f6f3;
+  --battery: #7c3aed;
+  --home: #c2410c;
+  --grid: #2563eb;
+  --solar: #15803d;
+  --ups: #0891b2;
 }
 
 :root.dark {
@@ -77,6 +82,11 @@
   --deficit: #ff9a94;
   --tooltip: #0d1914;
   --tooltip-foreground: #e3efe8;
+  --battery: #c4a0ff;
+  --home: #ffad79;
+  --grid: #87b7ff;
+  --solar: #81dc9d;
+  --ups: #78dce8;
 }
 
 @layer base {

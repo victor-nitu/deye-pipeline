@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS devices (serial VARCHAR, kind VARCHAR, station BIGINT
     points JSON, PRIMARY KEY (serial, kind));
 CREATE TABLE IF NOT EXISTS power (station BIGINT, stamp BIGINT, production DOUBLE,
     consumption DOUBLE, PRIMARY KEY (station, stamp));
+CREATE TABLE IF NOT EXISTS flow_power (
+    station BIGINT, serial VARCHAR, stamp BIGINT, battery DOUBLE, home DOUBLE,
+    grid DOUBLE, solar DOUBLE, ups DOUBLE, PRIMARY KEY (station, serial, stamp)
+);
 CREATE TABLE IF NOT EXISTS users (name VARCHAR PRIMARY KEY, password VARCHAR,
     can_read BOOLEAN, can_refetch BOOLEAN);
 CREATE TABLE IF NOT EXISTS jobs (id VARCHAR PRIMARY KEY, kind VARCHAR, owner VARCHAR,
