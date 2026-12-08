@@ -12,6 +12,8 @@ import { PowerChart } from "./power-chart";
 import { defaultLocale, LocaleContext, translate, useLocale } from "./locale";
 import "./index.css";
 
+const LIVE_HALF_WINDOW_SECONDS = 6 * 60 * 60;
+
 async function api(path, { body, signal } = {}) {
   const response = await fetch(path, {
     signal,
@@ -74,7 +76,7 @@ function Login({ onLogin, onGuest, guestSession = false }) {
   );
 }
 
-function IntervalStats({ stats, totals, selection, zone, error, live, latest }) {
+function IntervalStats({ stats, totals, selection, zone, error, live, latest, latestFetchedAt }) {
   const { locale, t } = useLocale();
   const power = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
   const signedPower = new Intl.NumberFormat(locale, {
@@ -102,9 +104,14 @@ function IntervalStats({ stats, totals, selection, zone, error, live, latest }) 
         {selection && <p className="text-sm text-muted-foreground">
           {selection.map((stamp) => format(stamp, zone, { dateStyle: "medium", timeStyle: "medium" }, locale)).join(" – ")}
         </p>}
-        {live && latest && <p className="text-sm text-muted-foreground">
-          {t("Measured {time}", { time: format(latest.stamp, zone, { dateStyle: "medium", timeStyle: "medium" }, locale) })}
-        </p>}
+        {live && <div className="text-sm text-muted-foreground">
+          {latest && <p>{t("Measured {time}", {
+            time: format(latest.stamp, zone, { dateStyle: "medium", timeStyle: "long" }, locale),
+          })}</p>}
+          {latestFetchedAt && <p>{t("Fetched {time}", {
+            time: format(latestFetchedAt, zone, { dateStyle: "medium", timeStyle: "long" }, locale),
+          })}</p>}
+        </div>}
       </CardHeader>
       <CardContent className="max-sm:px-4">
         {(live ? latest : stats) ? <><dl className={`grid grid-cols-2 gap-4 sm:grid-cols-3 ${live ? "" : "lg:grid-cols-5"}`}>
@@ -211,7 +218,7 @@ function Dashboard({ permissions, onExpired, dark }) {
     : range.month ? monthBounds(range.month)
     : range.day ? dayBounds(range.day) : range.start ? range : today ? dayBounds(today) : {};
   const shownRange = live && zone
-    ? { start: liveField(now - 43200), end: liveField(now + 43200) }
+    ? { start: liveField(now - LIVE_HALF_WINDOW_SECONDS), end: liveField(now + LIVE_HALF_WINDOW_SECONDS) }
     : active;
   const fields = edited ?? shownRange;
   const displayedDay = active.start?.slice(0, 10);
@@ -233,7 +240,10 @@ function Dashboard({ permissions, onExpired, dark }) {
       const path = `/api/stations/${station.id}`;
       const readCache = async () => {
         const currentTime = Math.floor(Date.now() / 1000);
-        const query = live ? new URLSearchParams({ start: currentTime - 43200, end: currentTime + 43200 })
+        const query = live ? new URLSearchParams({
+          start: currentTime - LIVE_HALF_WINDOW_SECONDS,
+          end: currentTime + LIVE_HALF_WINDOW_SECONDS,
+        })
           : range.monthToDate ? new URLSearchParams({
             start: `${dateKey(currentTime, zone).slice(0, 7)}-01T00:00`, end: currentTime + 1,
           }) : range.month || range.day || range.start ? new URLSearchParams(active) : "";
@@ -458,7 +468,7 @@ function Dashboard({ permissions, onExpired, dark }) {
             <PowerChart key={station.id} series={series} selection={activeSelection}
               onSelect={setSelection} dark={dark} now={live ? now : undefined} />
             <p className="text-sm text-muted-foreground">{series.zone} · {t("Last fetch: {time}", {
-              time: fetchedAt ? format(fetchedAt, series.zone, { dateStyle: "medium", timeStyle: "short" }, locale)
+              time: fetchedAt ? format(fetchedAt, series.zone, { dateStyle: "medium", timeStyle: live ? "long" : "short" }, locale)
                 : t("Pending first sync"),
             })}</p>
           </> : <p role="status" className="grid h-72 place-items-center text-sm text-muted-foreground sm:h-86 lg:h-100">
@@ -474,7 +484,7 @@ function Dashboard({ permissions, onExpired, dark }) {
         totals={activeSelection ? selectionResult?.interval === activeSelection
           ? selectionResult.totals : null : series.totals}
         selection={activeSelection} zone={series.zone} live={live && !activeSelection}
-        latest={series.latest} />}
+        latest={series.latest} latestFetchedAt={series.latest_fetched_at} />}
 
       {permissions.can_read && series?.solar_activity && <SolarActivityCard
         activity={series.solar_activity} zone={series.zone} />}

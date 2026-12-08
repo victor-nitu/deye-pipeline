@@ -56,6 +56,7 @@ const romanian = {
   "Current readings": "Măsurători curente",
   "Interval statistics": "Statistici pentru interval",
   "Measured {time}": "Măsurat la {time}",
+  "Fetched {time}": "Preluat la {time}",
   "Average production": "Producție medie",
   "Peak production": "Producție maximă",
   "Average consumption": "Consum mediu",

@@ -135,6 +135,7 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
   }, [series, dark, locale, t]);
 
   let reading;
+  let latestHover = false;
   let hoverX;
   let hoverY;
   if (axis && pointer && !preview) {
@@ -147,6 +148,7 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
         : nearestTimeReading(hoverX, series.points, axis.x);
       if (series.latest && Number.isFinite(now) && Math.abs(hoverX - axis.x(now)) <= 8) {
         reading = [series.latest.stamp, series.latest.production, series.latest.consumption];
+        latestHover = true;
       }
     }
   }
@@ -228,8 +230,12 @@ export function PowerChart({ series, selection, onSelect, dark, now }) {
         <div role="tooltip" className="pointer-events-none absolute min-w-48 rounded-lg bg-tooltip px-3 py-2 text-sm text-tooltip-foreground shadow-lg"
           style={{ left: Math.max(0, tooltipX), top: Math.min(hoverY + 12, axis.bottom - 82) }}>
           <div className="mb-1 text-xs opacity-80">{format(stamp, series.zone, {
-            dateStyle: "medium", timeStyle: "medium",
+            dateStyle: "medium", timeStyle: "long",
           }, locale)}</div>
+          {latestHover && series.latest_fetched_at && <div className="mb-1 text-xs opacity-80">
+            {t("Fetched {time}", { time: format(series.latest_fetched_at, series.zone,
+              { dateStyle: "medium", timeStyle: "long" }, locale) })}
+          </div>}
           <div>{t("Production")} · {powerLabel(production, locale)}</div>
           <div>{t("Consumption")} · {powerLabel(consumption, locale)}</div>
           <div className={`mt-1 font-semibold ${deltaColor}`}>{t("Delta")} · {powerLabel(delta, locale, true)}</div>
