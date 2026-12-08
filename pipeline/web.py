@@ -18,6 +18,7 @@ from werkzeug.security import check_password_hash
 
 from . import store
 from .collector import Collector, POWER, stamp
+from .config import automation_token
 from .source import Source
 
 LOG = logging.getLogger(__name__)
@@ -291,8 +292,7 @@ def create_app(service=None, start=True):
         return user
 
     def automation_access():
-        path = Path(os.getenv("BACKUP_TOKEN_FILE", "/run/secrets/backup_token"))
-        expected = path.read_text().strip() if path.is_file() else ""
+        expected = automation_token()
         if not expected or not secrets.compare_digest(
             request.headers.get("Authorization", "").encode(), f"Bearer {expected}".encode()
         ):

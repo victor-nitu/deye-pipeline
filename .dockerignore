@@ -1,6 +1,7 @@
 .git
 .agents
 .env
+stack.env
 .venv
 secrets
 backups

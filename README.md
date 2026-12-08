@@ -60,6 +60,59 @@ key yourself. Changing the key invalidates existing sessions. For remote
 deployment, place the service behind HTTPS and set `SECURE_COOKIES=1`. Keep one
 service replica as long as it uses the local DuckDB file.
 
+## Deploy with Portainer
+
+Use a **Docker Standalone** environment in Portainer.
+
+1. Copy `stack.env.example` to `stack.env` and fill in the DeyeCloud
+   credentials and a random `BACKUP_TOKEN` (`openssl rand -hex 32`).
+   Use one of the credential formats in the example. Keep the filled file
+   private.
+2. Before deploying, create the first dashboard administrator on the target
+   Docker host. Use the same project name here and in Portainer so both
+   commands use the same data volume:
+
+   ```sh
+   docker compose --env-file stack.env -f compose.portainer.yaml -p deye-pipeline \
+     run --rm --no-deps pipeline python -m pipeline.cli user --create-only --read --refetch admin
+   ```
+
+3. In Portainer, go to **Stacks → Add stack**, name the stack
+   `deye-pipeline`, and upload `compose.portainer.yaml`. Under
+   **Environment variables**, load the filled `stack.env` file and deploy.
+4. The dashboard binds to loopback by default. Access it through a proxy or
+   SSH tunnel, or set `PIPELINE_BIND_IP` to the host interface you intend
+   to serve. For a dashboard served over HTTPS, set `SECURE_COOKIES=1`.
+
+The stack pulls `nightsh/deye-pipeline:latest` and
+`nightsh/deye-scheduler:latest` from Docker Hub. Both images can be
+overridden in `stack.env`. DuckDB and backups use separate named volumes.
+Keep an off-host copy of backups if you need recovery after host loss.
+[Portainer stack documentation](https://docs.portainer.io/user/docker/stacks/add)
+
+For environment-based credentials, `DEYE_ACCESS_TOKEN` takes precedence.
+`DEYE_CREDENTIALS_JSON` accepts the same object as `secrets/deye.json`.
+Individual `DEYE_*` credential variables override the corresponding JSON
+or file settings when nonempty. `BACKUP_TOKEN` takes precedence over the
+mounted backup token file.
+
+### Automatic redeploys from GitHub
+
+In the repository's **Settings → Secrets and variables → Actions**, add:
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `DOCKERHUB_TOKEN` | Docker Hub access token with write access to both image repositories |
+| Variable | `DOCKERHUB_USERNAME` | Docker Hub username, optional when using `nightsh` |
+| Variable | `PORTAINER_WEBHOOK_URL` | Full stack webhook URL copied from Portainer, reachable by GitHub-hosted runners |
+
+On pushes to `main`, [the workflow](.github/workflows/publish-and-deploy.yml)
+publishes AMD64 and ARM64 images with `latest` and commit SHA tags. After
+both pushes succeed, it sends a POST to the webhook. Keep the stack image
+variables on the `latest` tags for automatic redeploys. The stack webhook
+requires Portainer Business Edition on a non-Edge environment.
+[Portainer stack webhooks](https://docs.portainer.io/user/docker/stacks/webhooks)
+
 ## Settings
 
 Set these in a local `.env` and recreate the service after changes.

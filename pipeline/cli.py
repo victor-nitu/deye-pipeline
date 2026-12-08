@@ -2,14 +2,13 @@
 import argparse
 import getpass
 import json
-import os
-from pathlib import Path
 from urllib.request import Request, urlopen
 
 import duckdb
 from werkzeug.security import generate_password_hash
 
 from . import store
+from .config import automation_token
 
 
 def main():
@@ -48,7 +47,9 @@ def main():
         with store.exclusive_owner():
             print(store.restore(args.backup))
     else:
-        token = Path(os.getenv("BACKUP_TOKEN_FILE", "/run/secrets/backup_token")).read_text().strip()
+        token = automation_token()
+        if not token:
+            parser.error("Configure BACKUP_TOKEN or mount the backup token file")
         route = "/internal/backup" if args.command == "backup" else f"/api/jobs/{args.id}"
         method = "POST" if args.command == "backup" else "GET"
         request = Request(args.url.rstrip("/") + route, method=method,

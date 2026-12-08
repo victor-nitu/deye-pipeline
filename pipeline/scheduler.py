@@ -3,9 +3,10 @@ import json
 import logging
 import os
 import time
-from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+from .config import automation_token
 
 LOG = logging.getLogger(__name__)
 
@@ -26,10 +27,11 @@ class Scheduler:
         self.due = dict.fromkeys(self.periods, 0)
         self.pending = {}
         self.base = os.getenv("PIPELINE_INTERNAL_URL", "http://pipeline:8080").rstrip("/")
-        self.token_file = Path(os.getenv("BACKUP_TOKEN_FILE", "/run/secrets/backup_token"))
 
     def request(self, route, method):
-        token = self.token_file.read_text().strip()
+        token = automation_token()
+        if not token:
+            raise OSError("Configure BACKUP_TOKEN or mount the backup token file")
         request = Request(self.base + route, method=method,
                           headers={"Authorization": f"Bearer {token}"})
         with urlopen(request, timeout=5) as response:

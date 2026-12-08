@@ -1,6 +1,7 @@
 import threading
 import time
 import unittest
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -11,6 +12,7 @@ from werkzeug.security import generate_password_hash
 from pipeline import store
 from pipeline.collector import Collector, POWER
 from pipeline.scheduler import Scheduler
+from pipeline.source import DeyeAPIError, Source
 from pipeline.web import Service, create_app, energy_totals
 
 
@@ -229,6 +231,63 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT through FROM coverage WHERE endpoint='device/historyRaw'")
                          .fetchone()[0], first + 90000)
 
+    def test_deye_environment_credentials_override_file_and_work_without_it(self):
+        credentials = Path(self.temp.name) / "deye.json"
+        credentials.write_text('{"appId":"file","appSecret":"file-secret",'
+                               '"email":"file@example.test","password":"file-password"}')
+        with patch.dict("os.environ", {"DEYE_SECRET_FILE": str(credentials),
+                                      "DEYE_USERNAME": "env-user", "DEYE_PASSWORD_SHA256": "env-hash",
+                                      "DEYE_COMPANY_ID": "42"}, clear=True):
+            source = Source()
+            with patch.object(source, "_post", return_value={"accessToken": "issued-token"}) as post:
+                source.authenticate()
+            post.assert_called_once_with("account/token?appId=file", {
+                "appSecret": "file-secret", "username": "env-user",
+                "password": "env-hash", "companyId": 42,
+            })
+        with patch.dict("os.environ", {"DEYE_SECRET_FILE": str(credentials.parent / "missing"),
+                                      "DEYE_CREDENTIALS_JSON": '{"accessToken":"json-token"}'}, clear=True):
+            source = Source()
+            source.authenticate()
+            self.assertEqual(source.token, "json-token")
+            with patch.dict("os.environ", {"DEYE_ACCESS_TOKEN": "override-token"}):
+                source.authenticate()
+                self.assertEqual(source.token, "override-token")
+
+    def test_collector_without_device_alerts_does_not_fail_station_sync(self):
+        serial = "example-collector"
+        self.db.execute("INSERT INTO devices VALUES (?, 'COLLECTOR', 7, '[]')", [serial])
+        first = self.db.execute("SELECT first_stamp FROM stations WHERE id=7").fetchone()[0]
+        original_fetch = self.source.fetch
+
+        def fetch(endpoint, body):
+            if endpoint == "device/alertList" and body.get("deviceSn") == serial:
+                self.assertNotIn("deviceType", body)
+                raise DeyeAPIError(endpoint, "2101040", "device not found")
+            return original_fetch(endpoint, body)
+
+        with patch.object(self.source, "fetch", side_effect=fetch), \
+                patch("pipeline.collector.time.time", return_value=first + 900), \
+                self.assertLogs("pipeline.collector", level="WARNING") as logs:
+            list(self.collector.sync(self.db))
+        self.assertIn("Skipping device alerts", logs.output[0])
+        self.assertIsNone(logs.records[0].exc_info)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM archive WHERE endpoint='station/alertList'")
+                         .fetchone()[0], 1)
+
+    def test_device_without_measurement_catalog_remains_in_inventory(self):
+        source = Source()
+        source.token = "fixture-token"
+        source.expires = float("inf")
+        payload = b'{"success":false,"code":"2104005","msg":"device not supported"}'
+        with patch("pipeline.source.urlopen", return_value=BytesIO(payload)), \
+                self.assertLogs("pipeline.collector", level="INFO") as logs:
+            Collector(source).discover_device(self.db, {"deviceSn": "example-unsupported"}, 7)
+        self.assertIn("device not supported", logs.output[0])
+        self.assertIsNone(logs.records[0].exc_info)
+        self.assertEqual(self.db.execute("SELECT points FROM devices WHERE serial=?",
+                                        ["example-unsupported"]).fetchone()[0], "[]")
+
     def test_scheduler_queues_startup_jobs_then_observes_each_cadence(self):
         service = Service.__new__(Service)
         service.db = self.db
@@ -244,9 +303,10 @@ class PipelineTests(unittest.TestCase):
             self.assertIn(response.status_code, (200, 202))
             return response.json
 
-        with patch.dict("os.environ", {"BACKUP_TOKEN_FILE": str(token),
+        with patch.dict("os.environ", {"BACKUP_TOKEN_FILE": str(token), "BACKUP_TOKEN": "env-token",
                                       "LIVE_SYNC_SECONDS": "900", "DAILY_SYNC_SECONDS": "86400"}):
             scheduler = Scheduler()
+            headers["Authorization"] = "Bearer env-token"
             scheduler.request = request
             self.assertEqual(client.post("/internal/sync/telemetry").status_code, 401)
             scheduler.tick(100)

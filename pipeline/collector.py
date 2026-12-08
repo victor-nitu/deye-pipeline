@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .source import DeyeAPIError
 from .store import archive, transaction
 
 POWER = "station/history/power"
@@ -151,8 +152,11 @@ class Collector:
         try:
             metadata = self.collect(db, "device/measurePoints", f"{kind}:{serial}", request)
             points = json.dumps(metadata["measurePoints"])
-        except (RuntimeError, KeyError):
-            LOG.warning("No measurement-point catalog retrieved for %s", serial, exc_info=True)
+        except (RuntimeError, KeyError) as error:
+            if isinstance(error, DeyeAPIError) and error.code == "2104005":
+                LOG.warning("Skipping measurement-point discovery for %s: device not supported", serial)
+            else:
+                LOG.warning("No measurement-point catalog retrieved for %s", serial, exc_info=True)
         db.execute("INSERT OR REPLACE INTO devices VALUES (?, ?, ?, ?)",
                    [serial, kind, station_id, points])
 
@@ -195,7 +199,8 @@ class Collector:
             for serial, kind, points in devices:
                 device = {"deviceSn": serial, "deviceType": kind}
                 device_scope = f"{kind}:{serial}"
-                streams.append(("device/alertList", device_scope, device, "alertList", True))
+                alert_request = {"deviceSn": serial} if kind == "COLLECTOR" else device
+                streams.append(("device/alertList", device_scope, alert_request, "alertList", True))
                 if json.loads(points):
                     measurement_request = {**device, "measurePoints": json.loads(points)}
                     streams.append(("device/historyRaw", device_scope,
@@ -232,7 +237,12 @@ class Collector:
                     yield from self.intervals(db, endpoint, target, body, start, end, zone,
                                               field=field, paginated=paginate,
                                               repair=latest or interval is not None)
-                except Exception:
+                except Exception as error:
+                    if (endpoint == "device/alertList" and target.startswith("COLLECTOR:")
+                            and isinstance(error, DeyeAPIError)
+                            and error.code in ("2101040", "2104005")):
+                        LOG.warning("Skipping device alerts for %s: %s", target, error)
+                        continue
                     LOG.exception("Sync failed for %s (%s)", target, endpoint)
                     failures.append(endpoint)
         if failures:

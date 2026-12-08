@@ -1,0 +1,44 @@
+services:
+  pipeline:
+    image: ${PIPELINE_IMAGE:-nightsh/deye-pipeline:latest}
+    ports:
+      - "${PIPELINE_BIND_IP:-127.0.0.1}:${PIPELINE_PORT:-8080}:8080"
+    environment:
+      DEYE_REGION: ${DEYE_REGION:-eu}
+      DEYE_CREDENTIALS_JSON: ${DEYE_CREDENTIALS_JSON:-}
+      DEYE_ACCESS_TOKEN: ${DEYE_ACCESS_TOKEN:-}
+      DEYE_APP_ID: ${DEYE_APP_ID:-}
+      DEYE_APP_SECRET: ${DEYE_APP_SECRET:-}
+      DEYE_EMAIL: ${DEYE_EMAIL:-}
+      DEYE_USERNAME: ${DEYE_USERNAME:-}
+      DEYE_MOBILE: ${DEYE_MOBILE:-}
+      DEYE_COUNTRY_CODE: ${DEYE_COUNTRY_CODE:-}
+      DEYE_COMPANY_ID: ${DEYE_COMPANY_ID:-}
+      DEYE_PASSWORD: ${DEYE_PASSWORD:-}
+      DEYE_PASSWORD_SHA256: ${DEYE_PASSWORD_SHA256:-}
+      BACKUP_TOKEN: ${BACKUP_TOKEN:?Set BACKUP_TOKEN in the stack environment}
+      DEYE_BUSINESS_INVENTORY: ${DEYE_BUSINESS_INVENTORY:-0}
+      HISTORY_START: ${HISTORY_START:-}
+      STATION_TIMEZONE: ${STATION_TIMEZONE:-Europe/Bucharest}
+      SYNC_OVERLAP_SECONDS: ${SYNC_OVERLAP_SECONDS:-600}
+      HISTORY_WINDOW_SECONDS: ${HISTORY_WINDOW_SECONDS:-3600}
+      DEYE_REQUESTS_PER_MINUTE: ${DEYE_REQUESTS_PER_MINUTE:-30}
+      DEYE_WATTS_PER_POWER_UNIT: ${DEYE_WATTS_PER_POWER_UNIT:-1}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      SECURE_COOKIES: ${SECURE_COOKIES:-0}
+    volumes:
+      - data:/data
+      - backups:/backups
+    restart: unless-stopped
+  scheduler:
+    image: ${SCHEDULER_IMAGE:-nightsh/deye-scheduler:latest}
+    environment:
+      BACKUP_TOKEN: ${BACKUP_TOKEN:?Set BACKUP_TOKEN in the stack environment}
+      LIVE_SYNC_SECONDS: ${LIVE_SYNC_SECONDS:-900}
+      DAILY_SYNC_SECONDS: ${DAILY_SYNC_SECONDS:-86400}
+    depends_on:
+      - pipeline
+    restart: unless-stopped
+volumes:
+  data:
+  backups:

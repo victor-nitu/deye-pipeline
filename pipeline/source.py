@@ -10,6 +10,23 @@ from urllib.request import Request, urlopen
 
 
 REGIONS = {"eu": "eu1", "am": "us1", "india": "india"}
+ENV_CREDENTIALS = {
+    "DEYE_APP_ID": "appId",
+    "DEYE_APP_SECRET": "appSecret",
+    "DEYE_EMAIL": "email",
+    "DEYE_USERNAME": "username",
+    "DEYE_MOBILE": "mobile",
+    "DEYE_COUNTRY_CODE": "countryCode",
+    "DEYE_COMPANY_ID": "companyId",
+    "DEYE_PASSWORD": "password",
+    "DEYE_PASSWORD_SHA256": "passwordSha256",
+}
+
+
+class DeyeAPIError(RuntimeError):
+    def __init__(self, path, code, message):
+        self.code = str(code)
+        super().__init__(f"{path.split('?')[0]}: {self.code} {message}")
 
 
 class Source:
@@ -45,15 +62,48 @@ class Source:
                     raise RuntimeError(f"{path.split('?')[0]} timed out") from None
                 time.sleep(2 ** attempt)
         if payload.get("success") is not True:
-            raise RuntimeError(f"{path.split('?')[0]}: {payload.get('code')} {payload.get('msg', '')}")
+            raise DeyeAPIError(path, payload.get("code"), payload.get("msg", ""))
         return payload
 
+    def credentials(self):
+        token = os.getenv("DEYE_ACCESS_TOKEN")
+        if token:
+            return {"accessToken": token}
+        raw = os.getenv("DEYE_CREDENTIALS_JSON")
+        if not raw and self.secret_path.is_file():
+            raw = self.secret_path.read_text()
+        try:
+            credentials = json.loads(raw) if raw else {}
+        except ValueError:
+            raise RuntimeError("DeyeCloud credentials must be valid JSON") from None
+        if not isinstance(credentials, dict):
+            raise RuntimeError("DeyeCloud credentials must be a JSON object")
+        overrides = {field: value for variable, field in ENV_CREDENTIALS.items()
+                     if (value := os.getenv(variable))}
+        if overrides:
+            credentials.pop("accessToken", None)
+            for group in (("email", "username", "mobile"), ("password", "passwordSha256")):
+                if overrides.keys() & set(group):
+                    for field in group:
+                        credentials.pop(field, None)
+            credentials.update(overrides)
+        if "companyId" in overrides:
+            try:
+                credentials["companyId"] = int(overrides["companyId"])
+            except ValueError:
+                raise RuntimeError("DEYE_COMPANY_ID must be an integer") from None
+        return credentials
+
     def authenticate(self):
-        credentials = json.loads(self.secret_path.read_text())
+        credentials = self.credentials()
         if "accessToken" in credentials:
             self.token = credentials["accessToken"]
             self.expires = float("inf")
             return
+        if (not credentials.get("appId") or not credentials.get("appSecret") or
+                not any(credentials.get(key) for key in ("email", "username", "mobile")) or
+                not any(credentials.get(key) for key in ("password", "passwordSha256"))):
+            raise RuntimeError("Configure a DeyeCloud access token or app and account credentials")
         path = "account/token?" + urlencode({"appId": credentials.pop("appId")})
         if "password" in credentials:
             credentials["password"] = hashlib.sha256(credentials["password"].encode()).hexdigest()
