@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ArrowRight, ChevronsLeft, ChevronsRight, LogOut, RefreshCw, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronsLeft, ChevronsRight, LogOut, Moon, RefreshCw, Settings2, Sun, X } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -580,6 +580,7 @@ function App() {
   });
   const [source, setSource] = useState(readSource);
   const [dark, setDark] = useState(false);
+  const settingsDialog = useRef(null);
   const station = session?.stations?.find(({ id }) => String(id) === stationId) ?? session?.stations?.[0];
   const selectedSource = sourceForStation(source, station?.id, session?.dongle_stations);
   const onExpired = useCallback(() => setSession(null), []);
@@ -639,6 +640,11 @@ function App() {
     }
   }
 
+  function chooseTheme(next) {
+    localStorage.setItem("deye-theme", next);
+    setTheme(next);
+  }
+
   return (
     <LocaleContext.Provider value={locale}>
       <main className="mx-auto max-w-6xl px-3 py-4 sm:px-7 sm:py-12">
@@ -655,17 +661,6 @@ function App() {
                 {session.stations.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
               </NativeSelect>
             </div>}
-            {session && <div className="flex items-center gap-2">
-              <Label htmlFor="current-source">{t("Current source")}</Label>
-              <NativeSelect id="current-source" value={selectedSource} onChange={(event) => {
-                const next = event.target.value;
-                saveSource(next);
-                setSource(next);
-              }}>
-                <option value="cloud">{t("Cloud")}</option>
-                <option value="dongle">{t("Dongle")}</option>
-              </NativeSelect>
-            </div>}
             {session && <div className="flex items-center rounded-lg bg-muted p-1" aria-label={t("Pages")}>
               {[["flow", "Flow"], ["history", "History"]].map(([target, label]) => (
                 <a key={target} href={`/${target}`} aria-current={page === target ? "page" : undefined}
@@ -676,9 +671,42 @@ function App() {
                 </a>
               ))}
             </div>}
-            <div className="flex items-center gap-2">
+            <Button variant="outline" size="icon" type="button" aria-pressed={dark}
+              aria-label={t(dark ? "Switch to light theme" : "Switch to dark theme")}
+              title={t(dark ? "Switch to light theme" : "Switch to dark theme")}
+              onClick={() => chooseTheme(dark ? "light" : "dark")}>
+              {dark ? <Sun /> : <Moon />}
+            </Button>
+            <Button variant="outline" type="button" onClick={() => settingsDialog.current?.showModal()}>
+              <Settings2 /> {t("Settings")}
+            </Button>
+            {session && !session.guest && <Button variant="outline" type="button" onClick={logout}><LogOut /> {t("Sign out")}</Button>}
+            {session?.guest && !showLogin && <Button variant="outline" type="button" onClick={() => setShowLogin(true)}>{t("Sign in")}</Button>}
+          </nav>
+        </header>
+        <dialog ref={settingsDialog} aria-labelledby="settings-title"
+          className="fixed inset-0 m-auto max-h-[calc(100vh-2rem)] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-border bg-card p-0 text-card-foreground shadow-xl backdrop:bg-black/50"
+          onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+          <div className="flex items-center justify-between border-b border-border px-5 py-4">
+            <h2 id="settings-title" className="text-lg font-semibold">{t("Settings")}</h2>
+            <Button type="button" variant="ghost" size="icon" aria-label={t("Close")}
+              onClick={() => settingsDialog.current?.close()}><X /></Button>
+          </div>
+          <div className="grid gap-5 p-5">
+            {session && <div className="grid gap-2">
+              <Label htmlFor="current-source">{t("Current source")}</Label>
+              <NativeSelect id="current-source" className="w-full" value={selectedSource} onChange={(event) => {
+                const next = event.target.value;
+                saveSource(next);
+                setSource(next);
+              }}>
+                <option value="cloud">{t("Cloud")}</option>
+                <option value="dongle">{t("Dongle")}</option>
+              </NativeSelect>
+            </div>}
+            <div className="grid gap-2">
               <Label htmlFor="language">{t("Language")}</Label>
-              <NativeSelect id="language" value={locale} onChange={(event) => {
+              <NativeSelect id="language" className="w-full" value={locale} onChange={(event) => {
                 const next = event.target.value;
                 localStorage.setItem("deye-locale", next);
                 setLocale(next);
@@ -687,22 +715,18 @@ function App() {
                 <option value="ro-RO" lang="ro-RO">Română</option>
               </NativeSelect>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="grid gap-2">
               <Label htmlFor="theme">{t("Theme")}</Label>
-              <NativeSelect id="theme" value={theme} onChange={(event) => {
-                const next = event.target.value;
-                localStorage.setItem("deye-theme", next);
-                setTheme(next);
+              <NativeSelect id="theme" className="w-full" value={theme} onChange={(event) => {
+                chooseTheme(event.target.value);
               }}>
                 <option value="light">{t("Light")}</option>
                 <option value="dark">{t("Dark")}</option>
                 <option value="system">{t("System")}</option>
               </NativeSelect>
             </div>
-            {session && !session.guest && <Button variant="outline" type="button" onClick={logout}><LogOut /> {t("Sign out")}</Button>}
-            {session?.guest && !showLogin && <Button variant="outline" type="button" onClick={() => setShowLogin(true)}>{t("Sign in")}</Button>}
-          </nav>
-        </header>
+          </div>
+        </dialog>
         {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
         {session === undefined ? <p role="status">{t("Loading…")}</p>
           : session && (!session.guest || !showLogin)
