@@ -72,6 +72,7 @@ const romanian = {
   "Battery": "Baterie",
   "UPS load": "Consum UPS",
   "Home load": "Consum locuință",
+  "Home total": "Total locuință",
   "Solar energy flow between the inverter, grid, battery and loads": "Fluxul de energie solară între invertor, rețea, baterie și consumatori",
   "No inverter flow readings available yet.": "Încă nu există măsurători ale fluxului de energie pentru invertor.",
   "Custom interval": "Interval personalizat",

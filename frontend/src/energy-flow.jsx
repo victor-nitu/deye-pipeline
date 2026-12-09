@@ -40,6 +40,8 @@ function FlowNode({ x, y, icon: Icon, label, value, detail, locale, accent }) {
 export function EnergyFlow({ flow, zone, source, open, onToggle, loading = false, refreshing = false }) {
   const { locale, t } = useLocale();
   const battery = flow?.battery;
+  const homeTotal = Number.isFinite(flow?.ups) && Number.isFinite(flow?.home)
+    ? flow.ups + flow.home : null;
   const soc = Number.isFinite(flow?.battery_soc)
     ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(flow.battery_soc)}%`
     : null;
@@ -67,15 +69,20 @@ export function EnergyFlow({ flow, zone, source, open, onToggle, loading = false
           reversePath="M 214 203 H 164 Q 152 203 152 215 V 268 Q 152 280 140 280 H 78"
           value={battery} color="var(--production)" />
         <FlowLink path="M 240 212 V 258" value={flow.ups} color="var(--consumption)" />
-        <FlowLink path="M 266 203 H 316 Q 328 203 328 215 V 268 Q 328 280 340 280 H 402"
+        <FlowLink path="M 266 203 H 316 Q 328 203 328 215 V 236 Q 328 248 340 248 H 412 Q 424 248 424 258"
           value={flow.home} color="var(--consumption)" />
+        <FlowLink path="M 262 280 H 402" value={flow.ups} color="var(--consumption)" />
+        {Number.isFinite(flow.home) && <text x="378" y="235" textAnchor="middle"
+          fill="var(--muted-foreground)" fontSize="12">
+          {power(flow.home, locale)}
+        </text>}
         <FlowNode x={56} y={80} icon={Sun} label={t("Solar")} value={flow.solar} locale={locale} />
         <FlowNode x={424} y={80} icon={Cable} label={t("Grid")} value={flow.grid} locale={locale} />
         <FlowNode x={240} y={190} icon={Zap} label={t("Inverter")} locale={locale} accent />
         <FlowNode x={56} y={280} icon={BatteryCharging} label={t("Battery")} value={battery}
           detail={soc} locale={locale} />
         <FlowNode x={240} y={280} icon={PlugZap} label={t("UPS load")} value={flow.ups} locale={locale} />
-        <FlowNode x={424} y={280} icon={House} label={t("Home load")} value={flow.home} locale={locale} />
+        <FlowNode x={424} y={280} icon={House} label={t("Home total")} value={homeTotal} locale={locale} />
       </svg> : <p className="grid h-50 place-items-center text-sm text-muted-foreground">
         {t(loading ? "Loading chart…" : "No inverter flow readings available yet.")}
       </p>}
