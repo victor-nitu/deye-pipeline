@@ -11,6 +11,7 @@ from werkzeug.security import generate_password_hash
 
 from pipeline import store
 from pipeline.collector import Collector, POWER
+from pipeline.energy import flow_energy
 from pipeline.scheduler import Scheduler
 from pipeline.source import DeyeAPIError, Source
 from pipeline.web import Service, create_app, energy_totals, flow_snapshot
@@ -177,19 +178,54 @@ class PipelineTests(unittest.TestCase):
             (7, 2800, 20, 20), (7, 3400, 20, None),
             (8, 1600, 100, 100),
         ])
-        self.assertEqual(energy_totals(self.db, 7, 1300, 2800), {
+        totals = energy_totals(self.db, 7, 1300, 2800)
+        self.assertEqual({key: totals[key] for key in
+                          ("production", "consumption", "delta", "direct_solar_use", "surplus")}, {
             "production": 0.375, "consumption": 0.25, "delta": 0.125,
-            "savings": 0.25, "surplus": 0.125,
+            "direct_solar_use": 0.25, "surplus": 0.125,
         })
-        self.assertEqual(energy_totals(self.db, 7, 1700, 2700), {
-            "production": None, "consumption": None, "delta": None,
-            "savings": None, "surplus": None,
-        })
+        self.assertIsNone(totals["savings"])
+        empty = energy_totals(self.db, 7, 1700, 2700)
+        self.assertIsNone(empty["production"])
+        self.assertIsNone(empty["direct_solar_use"])
+        self.assertIsNone(empty["battery_solar_use"])
+        self.assertIsNone(empty["savings"])
         self.assertIsNone(energy_totals(self.db, 7, 2800, 3400)["delta"])
         self.assertIsNone(energy_totals(self.db, 7, 2800, 3400)["savings"])
         self.assertIsNone(energy_totals(self.db, 7, 2800, 3400)["surplus"])
-        self.assertAlmostEqual(energy_totals(self.db, 7, 1000, 1600)["savings"], 0.375)
+        self.assertAlmostEqual(energy_totals(self.db, 7, 1000, 1600)["direct_solar_use"], 0.375)
         self.assertAlmostEqual(energy_totals(self.db, 7, 1000, 1600)["surplus"], 0.125)
+
+    def test_solar_battery_credit_carries_across_intervals_and_excludes_grid_charge(self):
+        samples = [
+            (0, -1000, 0, 2000, 1000), (600, -1000, 0, 2000, 1000),
+            (601, 1000, 0, 0, 1000), (1201, 1000, 0, 0, 1000),
+            (1202, -1000, 2000, 0, 1000), (1802, -1000, 2000, 0, 1000),
+            (1803, 1000, 0, 0, 1000), (2403, 1000, 0, 0, 1000),
+            (2404, 0, -1000, 2000, 1000), (3004, 0, -1000, 2000, 1000),
+        ]
+        self.db.executemany("INSERT INTO flow_power VALUES (7, 'example', ?, ?, 0, ?, ?, ?)",
+                            samples)
+        with patch.dict("os.environ", {"BATTERY_ROUND_TRIP_EFFICIENCY": "0.9"}):
+            charge = flow_energy(self.db, 7, 0, 601)
+            later = flow_energy(self.db, 7, 601, 1201)
+            grid_charge = flow_energy(self.db, 7, 1202, 1802)
+            grid_charged = flow_energy(self.db, 7, 1803, 2403)
+            exported = flow_energy(self.db, 7, 2404, 3004)
+        self.assertAlmostEqual(charge["solar_to_battery"], 1 / 6, places=3)
+        self.assertAlmostEqual(later["battery_solar_use"], 0.15, places=3)
+        self.assertAlmostEqual(grid_charged["battery_solar_use"], 0)
+        self.assertAlmostEqual(exported["grid_export"], 1 / 6, places=3)
+        def link(result, source, target):
+            return next((row["value"] for row in result["flow_links"]
+                         if row["source"] == source and row["target"] == target), 0)
+        self.assertAlmostEqual(link(charge, "solar", "home"), 1 / 6, places=3)
+        self.assertAlmostEqual(link(charge, "solar", "battery"), 0.15, places=3)
+        self.assertAlmostEqual(link(charge, "battery", "stored"), 0.15, places=3)
+        self.assertAlmostEqual(link(later, "prior_solar", "battery"), 0.15, places=3)
+        self.assertAlmostEqual(link(later, "battery", "home"), 1 / 6, places=3)
+        self.assertAlmostEqual(link(grid_charge, "grid", "battery"), 0.15, places=3)
+        self.assertAlmostEqual(link(exported, "solar", "export"), 1 / 6, places=3)
 
     def test_page_failure_keeps_checkpoint_unadvanced(self):
         original = self.source.fetch

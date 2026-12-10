@@ -11,6 +11,7 @@ import { dateKey, dayBounds, format, monthBounds, readPanels, readRange, readSou
 import { CollapsibleCard } from "./collapsible-card";
 import { PowerChart, powerSeries } from "./power-chart";
 import { EnergyFlow } from "./energy-flow";
+import { EnergySankey } from "./energy-sankey";
 import { appendDongleSample, DONGLE_LIVE_WINDOW_SECONDS, dongleLiveSeries } from "./live-series";
 import { defaultLocale, LocaleContext, translate, useLocale } from "./locale";
 import "./index.css";
@@ -136,9 +137,12 @@ function IntervalStats({ title, stats, totals, selection, zone, error, live, lat
           <h3 className="mt-5 text-sm font-semibold">{t("Estimated energy totals")}</h3>
           <dl className="mt-2 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             {[["Production", totals.production], ["Consumption", totals.consumption],
-              ["Delta", totals.delta, true], ["Energy bill savings", totals.savings],
-              ["Solar surplus", totals.surplus]].map(([label, value, delta]) => (
-              <div key={label} className="rounded-lg bg-muted p-3">
+              ["Delta", totals.delta, true], ["Direct solar use", totals.direct_solar_use],
+              ["Solar surplus", totals.surplus], ["Solar to battery", totals.solar_to_battery],
+              ["Solar grid export", totals.grid_export], ["Solar battery use", totals.battery_solar_use],
+              ["Estimated bill savings", totals.savings]].map(([label, value, delta]) => (
+              <div key={label} className={`rounded-lg p-3 ${label === "Estimated bill savings"
+                ? "bg-production/15 ring-1 ring-production/30" : "bg-muted"}`}>
                 <dt className="text-sm text-muted-foreground">{t(label)}</dt>
                 <dd className={`mt-1 text-lg font-semibold tabular-nums ${
                   delta && value > 0 ? "text-surplus" : delta && value < 0 ? "text-deficit" : ""
@@ -234,6 +238,8 @@ function Dashboard({ permissions, station, page, source, live, onLiveChange, onE
     : live ? series?.latest_fetched_at ?? series?.fetched_at : series?.fetched_at;
   const activeSelection = series && selection && selection[0] >= series.start &&
     selection[1] <= series.end ? selection : null;
+  const historyTotals = activeSelection ? selectionResult?.interval === activeSelection
+    ? selectionResult.totals : null : series?.totals;
 
   useEffect(() => {
     setSelection(null);
@@ -532,12 +538,15 @@ function Dashboard({ permissions, station, page, source, live, onLiveChange, onE
         stats={activeSelection ? selectionResult?.interval === activeSelection
           ? selectionResult.stats : null : series?.stats}
         error={selectionResult?.interval === activeSelection ? selectionResult?.error : null}
-        totals={activeSelection ? selectionResult?.interval === activeSelection
-          ? selectionResult.totals : null : series?.totals}
+        totals={historyTotals}
         selection={activeSelection ?? (!live && series ? [series.start, series.end] : null)}
         zone={series?.zone ?? zone} live={live && !activeSelection}
         latest={current?.latest} latestFetchedAt={current?.flow?.fetched_at}
         id="history-stats" open={panelOpen("history-stats")} onToggle={onPanelToggle} />}
+
+      {page === "history" && (series?.stats || dongleChart) && <EnergySankey
+        id="history-sankey" totals={historyTotals} className="order-4"
+        open={panelOpen("history-sankey")} onToggle={onPanelToggle} />}
 
       {page === "history" && permissions.can_refetch && <CollapsibleCard id="refetch" title={t("Data refresh")}
         open={panelOpen("refetch")} onToggle={onPanelToggle} className="order-5">

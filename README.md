@@ -19,6 +19,28 @@ dongle is selected by default for its station; otherwise Cloud is selected.
 If a selected dongle is unreachable, the
 current readings show an error without falling back to Cloud.
 
+## Energy estimates
+
+The totals card separates direct solar use from later home use of solar energy
+stored in the battery. It estimates the latter from archived inverter solar,
+battery, grid, and load readings. Charging observed while solar exceeds load is
+credited to a solar battery balance after applying
+`BATTERY_ROUND_TRIP_EFFICIENCY`; grid charging is tracked separately. On
+discharge, the estimate allocates energy between those observed balances and
+counts only the solar share sent to the home. The balance carries across day
+and chart interval boundaries. Energy already in the battery when collection
+began has an unknown source, so this is an estimate, not a billing meter.
+Intervals with missing inverter readings longer than 20 minutes are not
+integrated. The station totals and inverter flow estimates use different
+sampling schedules and may not add up exactly.
+The **Where energy went** card uses those inverter readings for a Sankey
+diagram on History. It follows the selected interval. Solar generation enters
+once; the battery is a transfer node for charging and later discharge. Energy
+stored before the interval appears as a separate source only when discharged.
+Unaccounted paths show measurement differences and conversion losses rather
+than assigning them to a destination. Hover, focus, or tap a path for its kWh;
+the diagram scrolls horizontally on narrow screens.
+
 ## Start locally
 
 With Docker Compose running and Python 3 and curl installed, run:
@@ -142,6 +164,7 @@ Set these in a local `.env` and recreate the service after changes.
 | `HISTORY_WINDOW_SECONDS` | `3600` | Request window for timestamp-based history |
 | `DEYE_REQUESTS_PER_MINUTE` | `30` | Shared per-process budget for all DeyeCloud requests |
 | `DEYE_WATTS_PER_POWER_UNIT` | `1` | Station power conversion factor before dividing watts by 1,000 |
+| `BATTERY_ROUND_TRIP_EFFICIENCY` | `0.9` | Estimated share of solar charging energy available for later use (greater than 0, at most 1) |
 | `DEYE_DONGLE_HOST` | `192.168.68.68` | Local dongle host for a single station; the pipeline container must be able to reach it on TCP 502 |
 | `DEYE_DONGLE_STATION_ID` | unset | Required with `DEYE_DONGLE_HOST` when Cloud has multiple stations |
 | `DEYE_DONGLES_JSON` | unset | JSON map of station IDs to dongle hosts for multiple mapped dongles; overrides the single host |

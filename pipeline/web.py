@@ -22,6 +22,7 @@ from . import store
 from .collector import Collector, POWER, stamp
 from .config import automation_token
 from .current import CurrentSourceError, CurrentSources
+from .energy import flow_energy
 from .source import Source
 
 LOG = logging.getLogger(__name__)
@@ -130,8 +131,12 @@ def energy_totals(db, station, start, end):
                sum(mean_surplus * hours)
         FROM solar_surplus
     """, [station, start, end, start, end]).fetchone()
-    return {"production": production, "consumption": consumption, "savings": savings,
-            "surplus": surplus,
+    flows = flow_energy(db, station, start, end)
+    battery_use = flows["battery_solar_use"]
+    return {"production": production, "consumption": consumption,
+            "direct_solar_use": savings, "savings": savings + battery_use
+            if savings is not None and battery_use is not None else None,
+            "surplus": surplus, **flows,
             "delta": production - consumption if production is not None and consumption is not None
             else None}
 
