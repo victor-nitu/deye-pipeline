@@ -10,7 +10,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { dateKey, dayBounds, format, monthBounds, readPanels, readRange, readSource, savePanels, saveRange, saveSource, shiftDay, shiftMonth, sourceForStation } from "./dates";
 import { CollapsibleCard } from "./collapsible-card";
 import { PowerChart, powerSeries } from "./power-chart";
-import { historyCsv, downloadCsv } from "./history-export";
+import { historyCsv, historyParquet, downloadHistory } from "./history-export";
 import { EnergyFlow } from "./energy-flow";
 import { EnergySankey } from "./energy-sankey";
 import { appendDongleSample, DONGLE_LIVE_WINDOW_SECONDS, dongleLiveSeries } from "./live-series";
@@ -493,11 +493,21 @@ function Dashboard({ permissions, station, page, source, live, onLiveChange, onE
                   onClick={() => setHistoryMode(mode)}>{t(label)}</Button>
               ))}
             </div>
-            <Button type="button" size="sm" variant="outline" disabled={!canExport}
-              onClick={() => downloadCsv(historyCsv(chartSeries, historyMode, exportRange),
-                `deye-${station.id}-${historyMode}-${exportRange?.[0] ?? chartSeries.start}-${exportRange?.[1] ?? chartSeries.end}.csv`)}>
-              {t("Export CSV")}
-            </Button>
+            {["csv", "parquet"].map(format => (
+              <Button key={format} type="button" size="sm" variant="outline" disabled={!canExport}
+                onClick={async () => {
+                  try {
+                    const encode = format === "csv" ? historyCsv : historyParquet;
+                    const data = await encode(chartSeries, historyMode, exportRange);
+                    const [start, end] = exportRange ?? [chartSeries.start, chartSeries.end];
+                    downloadHistory(data, `deye-${station.id}-${historyMode}-${start}-${end}.${format}`);
+                  } catch {
+                    setMessage(t("Export failed. Please try again."));
+                  }
+                }}>
+                {t(format === "csv" ? "Export CSV" : "Export Parquet")}
+              </Button>
+            ))}
           </div>
           {!live && pagination && Object.values(pagination).some(Boolean) &&
           <nav aria-label={t("Chart period")} className="flex flex-wrap gap-2">
