@@ -1,4 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="380" viewBox="40 160 800 380">
+<style>
+@media (prefers-color-scheme: dark) {
+  [fill="#faf3df"] { fill: #75898f; }
+  [fill="#fff8e6"] { fill: #98a8aa; }
+  [fill="#c3d6d5"] { fill: #475f70; }
+  [fill="#86adc1"] { fill: #ffe3a1; }
+  [fill="#82acba"] { fill: #ffcf79; }
+  [fill="#6090a0"] { fill: #ffe1a0; }
+  [stroke="#a6c8cf"] { stroke: #ffe2a2; }
+  [fill="#526e7c"] { fill: #f6c371; }
+  [fill="#d4e9e1"] { fill: #63827e; }
+  [fill="#e5f5ee"] { fill: #8cb4aa; }
+  [fill="#91b6ac"] { fill: #385854; }
+  [fill="#e4f2ec"] { fill: #274741; }
+  [fill="#a4c7b9"] { fill: #426762; }
+  [stroke="#506a7d"] { stroke: #a7c3d3; }
+  [stroke="#93aab6"] { stroke: #7294a6; }
+  [fill="#559778"] { fill: #2e7158; }
+  [fill="#80b991"] { fill: #56a582; }
+  [fill="#194d46"] { fill: #26665c; }
+  [fill="#eff7f3"] { fill: #a4d6c6; }
+  [stop-color="#335375"] { stop-color: #172c47; }
+  [stop-color="#5791aa"] { stop-color: #285373; }
+  [stroke="#83acc5"] { stroke: #527796; }
+  [stroke="#abcada"] { stroke: #759bbc; }
+}
+</style>
 <defs>
 <pattern id="grid" width="70" height="35" patternUnits="userSpaceOnUse">
 <path d="M0 0L70 35M0 35L70 0" fill="none" stroke="#ebf2ee"/>
