@@ -1,7 +1,8 @@
-import { useState } from "react";
-import { Input } from "@/components/ui/input";
+import { createContext, useContext } from "react";
 import { format } from "./dates";
 import { useLocale } from "./locale";
+
+export const TariffContext = createContext(NaN);
 
 const fields = [
   ["production", "Production"], ["consumption", "Consumption"],
@@ -11,10 +12,7 @@ const fields = [
 
 export function EnergySummary({ totals, zone }) {
   const { locale, t } = useLocale();
-  const [rate, setRate] = useState(() => {
-    try { return localStorage.getItem("deye_ron_kwh") ?? ""; } catch { return ""; }
-  });
-  const price = rate.trim() ? Number(rate.replace(",", ".")) : NaN;
+  const price = useContext(TariffContext);
   const valid = Number.isFinite(price) && price >= 0;
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
   const kWh = value => Number.isFinite(value) ? number.format(value) : "—";
@@ -69,15 +67,6 @@ export function EnergySummary({ totals, zone }) {
       </div>)}
     </dl>
     <div className="flex flex-wrap items-end gap-4">
-      <label className="grid gap-1 text-sm">{t("Import tariff")} (RON/kWh)
-        <Input className="w-36" inputMode="decimal" placeholder="—" value={rate}
-          aria-invalid={!!rate && !valid}
-          onChange={event => {
-            const value = event.target.value;
-            setRate(value);
-            try { localStorage.setItem("deye_ron_kwh", value); } catch { /* session only */ }
-          }} />
-      </label>
       <p className="pb-2 text-sm">{t("Estimated bill savings")} · <strong>
         {valid && totals.savings != null ? new Intl.NumberFormat(locale, {
           style: "currency", currency: "RON", currencyDisplay: "code",

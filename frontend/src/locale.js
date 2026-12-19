@@ -4,6 +4,23 @@ export const defaultLocale = "en-US";
 export const LocaleContext = createContext(defaultLocale);
 
 const romanian = {
+  "Weather": "Vreme",
+  "Solar forecast": "Prognoză solară",
+  "Solar forecast unavailable.": "Prognoza solară nu este disponibilă.",
+  "Retry": "Reîncearcă",
+  "Cached forecast": "Prognoză salvată",
+  "Updated": "Actualizare",
+  "Full-day estimate": "Estimare pentru întreaga zi",
+  "Forecast production": "Producție estimată",
+  "Bright sunshine": "Durata însoririi",
+  "Peak irradiance": "Iradianță maximă",
+  "Strongest sunlight": "Intensitate maximă",
+  "Hour": "Ora",
+  "Sun": "Soare",
+  "Model comparison": "Comparație modele",
+  "solarHoursNote": "Fiecare rând arată minutele cu soare, iradianța medie pe plan orizontal și energia estimată în ora care începe la ora afișată. Panourile produc și în lumină difuză.",
+  "solarCalibration": "Media modelelor disponibile, calibrată pe baza producției zilnice a invertorului și a iradierii din {days} zile recente. Intervalul reflectă diferențele dintre modele.",
+  "solarFallback": "Istoric insuficient. Estimare bazată pe {capacity} kW instalați și un randament al sistemului de 80%.",
   "Solar power history": "Istoricul energiei solare",
   "Solar dashboard": "Panou solar",
   "Language": "Limbă",
@@ -170,6 +187,9 @@ const romanian = {
 };
 
 const english = {
+  "solarHoursNote": "Each row shows bright sunshine minutes, average horizontal irradiance and expected energy for the hour starting at the time shown. Panels can also produce in diffuse light.",
+  "solarCalibration": "Available models are averaged equally. Output is calibrated against daily inverter production and solar irradiation from {days} recent days. The range shows model disagreement.",
+  "solarFallback": "Limited history. Output assumes {capacity} kW installed and an 80% performance ratio.",
   "Power chart label": "Production and consumption power in kilowatts",
   "Raw power chart label": "Battery, home, grid, solar and UPS power in kilowatts",
   "energyTotalsNote": "Station and inverter samples differ in frequency. Gaps over 15 and 20 minutes respectively are excluded. The diagram and avoided imports use inverter estimates. Avoided energy combines direct solar use and later home use of observed solar charging at {efficiency} round-trip efficiency. The residual may include inverter overhead, losses and measurement errors. Do not add it to battery losses. The flat tariff stays in this browser. Savings exclude fixed fees and export credits.",

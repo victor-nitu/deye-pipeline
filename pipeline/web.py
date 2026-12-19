@@ -23,6 +23,7 @@ from .collector import Collector, POWER, stamp
 from .config import automation_token
 from .current import CurrentSourceError, CurrentSources
 from .energy import flow_energy
+from .weather import forecast
 from .source import Source
 
 LOG = logging.getLogger(__name__)
@@ -450,6 +451,7 @@ def create_app(service=None, start=True):
     @app.get("/")
     @app.get("/flow")
     @app.get("/history")
+    @app.get("/weather")
     def index():
         return send_from_directory(frontend, "index.html")
 
@@ -497,6 +499,15 @@ def create_app(service=None, start=True):
         if row is None:
             abort(404)
         return row[0]
+
+    @app.get("/api/stations/<int:station>/weather")
+    def weather(station):
+        access(0)
+        zone = station_zone(station)
+        try:
+            return forecast(database(), station, zone)
+        except (OSError, ValueError, KeyError, TypeError):
+            abort(503, "Solar forecast unavailable.")
 
     @app.get("/api/stations/<int:station>/current")
     def current(station):

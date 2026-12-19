@@ -270,3 +270,19 @@ python -m unittest discover -s tests -v
 ```
 
 [DeyeCloud endpoint reference](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html)
+
+## Weather
+
+Opening Weather requests a five-day forecast for the selected station. The
+server sends coordinates rounded to 0.01 degrees to [Open-Meteo](https://open-meteo.com/en/docs)
+and caches forecasts for 30 minutes. It can reuse a same-day forecast for up
+to six hours during outages. No Deye credentials or readings are sent.
+The page averages complete DWD ICON, NOAA GFS and ECMWF IFS hourly forecasts
+in station time. The daily range is the spread of model outputs.
+
+For each of the last 14 completed local days, divide production from a late
+inverter counter by the day's modeled horizontal irradiation. Use the median
+ratio from at least three eligible days to convert hourly irradiance into
+energy, capped at installed capacity per hour. This approximates the effects
+of panel orientation and system losses. With less data, assume an 80%
+performance ratio. Today's estimate includes elapsed hours.

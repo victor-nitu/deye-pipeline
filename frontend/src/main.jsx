@@ -11,7 +11,8 @@ import { dateKey, dayBounds, format, monthBounds, readPanels, readRange, readSou
 import { CollapsibleCard } from "./collapsible-card";
 import { PowerChart, powerSeries } from "./power-chart";
 import { historyCsv, historyParquet, downloadHistory } from "./history-export";
-import { EnergySummary } from "./energy-summary";
+import { Weather } from "./weather";
+import { EnergySummary, TariffContext } from "./energy-summary";
 import { EnergyFlow } from "./energy-flow";
 import { EnergySankey } from "./energy-sankey";
 import { appendDongleSample, DONGLE_LIVE_WINDOW_SECONDS, dongleLiveSeries } from "./live-series";
@@ -575,10 +576,15 @@ function Dashboard({ permissions, station, page, source, live, onLiveChange, onE
 }
 
 function pageFromPath() {
-  return window.location.pathname === "/history" ? "history" : "flow";
+  return ({ "/history": "history", "/weather": "weather" })[window.location.pathname] ?? "flow";
 }
 
 function App() {
+  const [rate, setRate] = useState(() => {
+    try { return localStorage.getItem("deye_ron_kwh") ?? ""; } catch { return ""; }
+  });
+  const price = rate.trim() ? Number(rate.replace(",", ".")) : NaN;
+
   const [locale, setLocale] = useState(() => localStorage.getItem("deye-locale") === "ro-RO"
     ? "ro-RO" : defaultLocale);
   const t = (key) => translate(locale, key);
@@ -641,7 +647,7 @@ function App() {
 
   useLayoutEffect(() => {
     document.documentElement.lang = locale;
-    document.title = `${translate(locale, page === "flow" ? "Flow" : "History")} · ${translate(locale, "Solar dashboard")}`;
+    document.title = `${translate(locale, page === "flow" ? "Flow" : page === "weather" ? "Weather" : "History")} · ${translate(locale, "Solar dashboard")}`;
   }, [locale, page]);
 
   async function logout() {
@@ -677,7 +683,7 @@ function App() {
               </NativeSelect>
             </div>}
             {session && <div className="flex items-center rounded-lg bg-muted p-1" aria-label={t("Pages")}>
-              {[["flow", "Flow"], ["history", "History"]].map(([target, label]) => (
+              {[["flow", "Flow"], ["history", "History"], ["weather", "Weather"]].map(([target, label]) => (
                 <a key={target} href={`/${target}`} aria-current={page === target ? "page" : undefined}
                   onClick={(event) => navigate(event, target)}
                   className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${page === target
@@ -725,6 +731,16 @@ function App() {
               </NativeSelect>
             </div>}
             <div className="grid gap-2">
+              <Label htmlFor="tariff">{t("Import tariff")} (RON/kWh)</Label>
+              <Input id="tariff" inputMode="decimal" placeholder="—" value={rate}
+                aria-invalid={!!rate && !(Number.isFinite(price) && price >= 0)}
+                onChange={event => {
+                  const value = event.target.value;
+                  setRate(value);
+                  try { localStorage.setItem("deye_ron_kwh", value); } catch { /* session only */ }
+                }} />
+            </div>
+            <div className="grid gap-2">
               <Label htmlFor="language">{t("Language")}</Label>
               <NativeSelect id="language" className="w-full" value={locale} onChange={(event) => {
                 const next = event.target.value;
@@ -750,8 +766,10 @@ function App() {
         {error && <Alert variant="destructive"><AlertDescription>{t(error)}</AlertDescription></Alert>}
         {session === undefined ? <p role="status">{t("Loading…")}</p>
           : session && (!session.guest || !showLogin)
-            ? <Dashboard key={station?.id} permissions={session} station={station} page={page} source={selectedSource}
-                live={live} onLiveChange={setLive} onExpired={onExpired} dark={dark} />
+            ? page === "weather" && station && session.can_read
+              ? <Weather key={station.id} station={station} api={api} onExpired={onExpired} />
+              : <TariffContext.Provider value={price}><Dashboard key={station?.id} permissions={session} station={station} page={page} source={selectedSource}
+                live={live} onLiveChange={setLive} onExpired={onExpired} dark={dark} /></TariffContext.Provider>
             : <Login onLogin={openSession} onGuest={session?.guest
               ? () => setShowLogin(false) : continueAsGuest} guestSession={Boolean(session?.guest)} />}
       </main>
