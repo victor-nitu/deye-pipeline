@@ -46,6 +46,7 @@ const romanian = {
   "Energy flow": "Flux de energie",
   "Current source": "Sursa datelor curente",
   "Cloud": "Cloud",
+  "Export CSV": "Exportă CSV",
   "Dongle": "Dongle",
   "Energy flow · Cloud": "Flux de energie · Cloud",
   "Energy flow · Dongle": "Flux de energie · Dongle",

@@ -10,6 +10,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { dateKey, dayBounds, format, monthBounds, readPanels, readRange, readSource, savePanels, saveRange, saveSource, shiftDay, shiftMonth, sourceForStation } from "./dates";
 import { CollapsibleCard } from "./collapsible-card";
 import { PowerChart, powerSeries } from "./power-chart";
+import { historyCsv, downloadCsv } from "./history-export";
 import { EnergyFlow } from "./energy-flow";
 import { EnergySankey } from "./energy-sankey";
 import { appendDongleSample, DONGLE_LIVE_WINDOW_SECONDS, dongleLiveSeries } from "./live-series";
@@ -238,6 +239,11 @@ function Dashboard({ permissions, station, page, source, live, onLiveChange, onE
     : live ? series?.latest_fetched_at ?? series?.fetched_at : series?.fetched_at;
   const activeSelection = series && selection && selection[0] >= series.start &&
     selection[1] <= series.end ? selection : null;
+  const exportRange = dongleChart ? null : activeSelection;
+  const exportPoints = historyMode === "raw" ? chartSeries?.raw_points : chartSeries?.points;
+  const canExport = exportRange
+    ? exportPoints?.some(([stamp]) => stamp >= exportRange[0] && stamp < exportRange[1])
+    : exportPoints?.length;
   const historyTotals = activeSelection ? selectionResult?.interval === activeSelection
     ? selectionResult.totals : null : series?.totals;
 
@@ -253,6 +259,7 @@ function Dashboard({ permissions, station, page, source, live, onLiveChange, onE
     const controller = new AbortController();
     const interval = source === "dongle" ? 1000 : 5000;
     let timer;
+    let lastSuccess;
     setCurrent(null);
     setCurrentError("");
     setDongleSamples([]);
@@ -263,6 +270,7 @@ function Dashboard({ permissions, station, page, source, live, onLiveChange, onE
         const reading = await api(`/api/stations/${station.id}/current?source=${source}`,
           { signal: controller.signal });
         if (!controller.signal.aborted) {
+          lastSuccess = performance.now();
           setCurrent(reading);
           setCurrentError("");
           if (page === "history" && live && source === "dongle") {
@@ -274,6 +282,9 @@ function Dashboard({ permissions, station, page, source, live, onLiveChange, onE
         if (controller.signal.aborted) return;
         if (error.status === 401) onExpired();
         else {
+          const transient = !error.status || error.status >= 500;
+          if (source === "dongle" && transient && performance.now() - lastSuccess < 5000) return;
+          lastSuccess = undefined;
           setCurrent(null);
           setCurrentError(error.message);
         }
@@ -482,6 +493,11 @@ function Dashboard({ permissions, station, page, source, live, onLiveChange, onE
                   onClick={() => setHistoryMode(mode)}>{t(label)}</Button>
               ))}
             </div>
+            <Button type="button" size="sm" variant="outline" disabled={!canExport}
+              onClick={() => downloadCsv(historyCsv(chartSeries, historyMode, exportRange),
+                `deye-${station.id}-${historyMode}-${exportRange?.[0] ?? chartSeries.start}-${exportRange?.[1] ?? chartSeries.end}.csv`)}>
+              {t("Export CSV")}
+            </Button>
           </div>
           {!live && pagination && Object.values(pagination).some(Boolean) &&
           <nav aria-label={t("Chart period")} className="flex flex-wrap gap-2">

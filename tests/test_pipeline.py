@@ -208,6 +208,9 @@ class PipelineTests(unittest.TestCase):
                             samples)
         with patch.dict("os.environ", {"BATTERY_ROUND_TRIP_EFFICIENCY": "0.9"}):
             charge = flow_energy(self.db, 7, 0, 601)
+            self.db.execute("INSERT INTO power VALUES (7,601,0,1), (7,1201,0,1)")
+            partial = energy_totals(self.db, 7, 601, 901)
+            self.assertAlmostEqual(partial["savings"], 300 / 3600)
             later = flow_energy(self.db, 7, 601, 1201)
             grid_charge = flow_energy(self.db, 7, 1202, 1802)
             grid_charged = flow_energy(self.db, 7, 1803, 2403)

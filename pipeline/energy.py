@@ -19,7 +19,8 @@ def flow_energy(db, station, start, end):
     efficiency = battery_efficiency()
     rows = db.execute("""
         SELECT serial, stamp, battery, home, grid, solar, ups
-        FROM flow_power WHERE station=? AND stamp<=?
+        -- Include the next sample to interpolate through the interval end.
+        FROM flow_power WHERE station=? AND stamp<=? + 1200
         ORDER BY serial, stamp
     """, [station, end]).fetchall()
     result = dict.fromkeys(("solar_to_battery", "grid_export", "battery_solar_use"))
@@ -39,7 +40,7 @@ def flow_energy(db, station, start, end):
         current = (stamp, battery, home, grid, solar, ups)
         earlier = previous.get(serial)
         previous[serial] = current
-        if earlier is None or not 0 < stamp - earlier[0] <= 1200:
+        if earlier is None or earlier[0] >= end or not 0 < stamp - earlier[0] <= 1200:
             continue
         if any(value is None for value in (*earlier[1:], *current[1:])):
             continue
