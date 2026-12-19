@@ -11,6 +11,7 @@ import { dateKey, dayBounds, format, monthBounds, readPanels, readRange, readSou
 import { CollapsibleCard } from "./collapsible-card";
 import { PowerChart, powerSeries } from "./power-chart";
 import { historyCsv, historyParquet, downloadHistory } from "./history-export";
+import { EnergySummary } from "./energy-summary";
 import { EnergyFlow } from "./energy-flow";
 import { EnergySankey } from "./energy-sankey";
 import { appendDongleSample, DONGLE_LIVE_WINDOW_SECONDS, dongleLiveSeries } from "./live-series";
@@ -132,29 +133,9 @@ function IntervalStats({ title, stats, totals, selection, zone, error, live, lat
           ))}
         </dl>
         {!live && <p className="mt-3 text-sm text-muted-foreground">
-          {t("Average delta uses {count} paired readings.", { count: stats.paired_readings.toLocaleString(locale) })}
+          {t("Time-weighted averages · {count} paired readings.", { count: stats.paired_readings.toLocaleString(locale) })}
         </p>}
-        {totals && <>
-          <h3 className="mt-5 text-sm font-semibold">{t("Estimated energy totals")}</h3>
-          <dl className="mt-2 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-            {[["Production", totals.production], ["Consumption", totals.consumption],
-              ["Delta", totals.delta, true], ["Direct solar use", totals.direct_solar_use],
-              ["Solar surplus", totals.surplus], ["Solar to battery", totals.solar_to_battery],
-              ["Solar grid export", totals.grid_export], ["Solar battery use", totals.battery_solar_use],
-              ["Estimated bill savings", totals.savings]].map(([label, value, delta]) => (
-              <div key={label} className={`rounded-lg p-3 ${label === "Estimated bill savings"
-                ? "bg-production/15 ring-1 ring-production/30" : "bg-muted"}`}>
-                <dt className="text-sm text-muted-foreground">{t(label)}</dt>
-                <dd className={`mt-1 text-lg font-semibold tabular-nums ${
-                  delta && value > 0 ? "text-surplus" : delta && value < 0 ? "text-deficit" : ""
-                }`}>{value == null ? "—" : `${(delta ? signedPower : power).format(value)} kWh`}</dd>
-              </div>
-            ))}
-          </dl>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {t("energyTotalsNote")}
-          </p>
-        </>}
+        {totals && <EnergySummary totals={totals} zone={zone} />}
         </> : <p role="status">{t(live ? "No readings available yet." : error ?? "Loading selection statistics…")}</p>}
     </CollapsibleCard>
   );

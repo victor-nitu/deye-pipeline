@@ -116,7 +116,7 @@ class Collector:
             WHERE d.kind='INVERTER'
         """).fetchall()}
 
-    def save_flow_power(self, db, payload, devices=None):
+    def save_flow_power(self, db, payload, devices=None, counters_only=False):
         devices = devices if devices is not None else self.flow_devices(db)
         for item in payload.get("deviceDataList", []):
             device = devices.get(item.get("deviceSn"))
@@ -131,6 +131,24 @@ class Collector:
                 except (KeyError, TypeError, ValueError):
                     return None
 
+            timestamp = stamp(item["collectionTime"], zone)
+            counters = [value(key) for key in (
+                "DailyActiveProduction", "DailyConsumption", "DailyEnergyPurchased",
+                "DailyGridFeedIn", "DailyChargingEnergy", "DailyDischargingEnergy")]
+            if counters[0] is None:
+                counters[0] = value("PVDailyPowerGenerationActive")
+            if any(number is not None for number in counters):
+                db.execute("""
+                    INSERT INTO daily_counters VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (station, serial, day) DO UPDATE SET
+                        stamp=excluded.stamp, production=excluded.production,
+                        consumption=excluded.consumption, grid_import=excluded.grid_import,
+                        total_export=excluded.total_export, charge=excluded.charge,
+                        discharge=excluded.discharge
+                    WHERE excluded.stamp >= daily_counters.stamp
+                """, [station, item["deviceSn"], local_date(timestamp, zone), timestamp, *counters])
+            if counters_only:
+                continue
             solar = value("TotalSolarPower")
             grid = value("TotalGridPower")
             battery = value("BatteryPower")
@@ -151,17 +169,34 @@ class Collector:
                   battery, home, grid, solar, ups])
 
     def backfill_flow_power(self, db):
-        if db.execute("SELECT 1 FROM flow_power LIMIT 1").fetchone():
+        existing = bool(db.execute("SELECT 1 FROM flow_power LIMIT 1").fetchone())
+        if existing and db.execute("SELECT 1 FROM daily_counters LIMIT 1").fetchone():
             return
         devices = self.flow_devices(db)
         if not devices:
             return
-        with db.cursor() as archived:
-            archived.execute("SELECT payload FROM archive WHERE endpoint='device/latest'")
+        # Retain only the newest archived snapshot per local day when upgrading
+        # an existing installation. Avoid replaying every upsert at startup.
+        latest = {}
+        with db.cursor() as archived, transaction(db):
+            archived.execute("SELECT payload FROM archive WHERE endpoint='device/latest' ORDER BY fetched_at")
             while batch := archived.fetchmany(500):
-                with transaction(db):
-                    for (payload,) in batch:
-                        self.save_flow_power(db, json.loads(payload), devices)
+                for (payload,) in batch:
+                    data = json.loads(payload)
+                    if not existing:
+                        self.save_flow_power(db, data, devices)
+                        continue
+                    for item in data.get("deviceDataList", []):
+                        serial = item.get("deviceSn")
+                        if serial not in devices or item.get("collectionTime") is None:
+                            continue
+                        zone = devices[serial][1]
+                        timestamp = stamp(item["collectionTime"], zone)
+                        key = serial, local_date(timestamp, zone)
+                        if key not in latest or timestamp >= latest[key][0]:
+                            latest[key] = timestamp, item
+            for _, item in latest.values():
+                self.save_flow_power(db, {"deviceDataList": [item]}, devices, counters_only=True)
 
     def live_power(self, db, station):
         zone = db.execute("SELECT zone FROM stations WHERE id=?", [station]).fetchone()[0]

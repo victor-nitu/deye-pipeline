@@ -14,7 +14,7 @@ from pipeline.collector import Collector, POWER
 from pipeline.energy import flow_energy
 from pipeline.scheduler import Scheduler
 from pipeline.source import DeyeAPIError, Source
-from pipeline.web import Service, create_app, energy_totals, flow_snapshot
+from pipeline.web import Service, create_app, daily_readings, energy_totals, flow_snapshot
 
 
 class DeyeFixture:
@@ -143,9 +143,9 @@ class PipelineTests(unittest.TestCase):
         ])
         chart = client.get(f"/api/stations/7/power?start={first}&end={first + 5400}")
         self.assertEqual(chart.json["stats"], {
-            "average_production": 7 / 3, "peak_production": 4,
-            "average_consumption": 3.5, "peak_consumption": 8,
-            "average_delta": 1 / 3, "paired_readings": 3,
+            "average_production": 2.75, "peak_production": 4,
+            "average_consumption": 3.125, "peak_consumption": 8,
+            "average_delta": 1.0, "paired_readings": 3,
         })
         empty = client.get(f"/api/stations/7/power?start={first + 5500}&end={first + 5600}")
         self.assertIsNone(empty.json["stats"]["peak_production"])
@@ -229,6 +229,40 @@ class PipelineTests(unittest.TestCase):
         self.assertAlmostEqual(link(later, "battery", "home"), 1 / 6, places=3)
         self.assertAlmostEqual(link(grid_charge, "grid", "battery"), 0.15, places=3)
         self.assertAlmostEqual(link(exported, "solar", "export"), 1 / 6, places=3)
+
+    def test_reversal_is_additive_and_matches_sankey(self):
+        # Actual 19 December transition, with a grid direction change added.
+        self.db.executemany("INSERT INTO flow_power VALUES (7, 'example', ?, ?, ?, ?, ?, ?)", [
+            (0, -232, 1, -8, 813, 561), (900, 202, 1, 18, 374, 610),
+        ])
+        whole = energy_totals(self.db, 7, 0, 900)
+        splits = [energy_totals(self.db, 7, a, b) for a, b in [(0, 450), (450, 900)]]
+        for field in ("savings", "solar_to_battery", "battery_solar_use", "charge",
+                      "discharge", "grid_import", "total_export", "residual", "flow_seconds"):
+            self.assertAlmostEqual(whole[field], sum(part[field] for part in splits), msg=field)
+        self.assertAlmostEqual(whole["charge"], 0.232 ** 2 / (2 * 0.434) / 4)
+        self.assertAlmostEqual(whole["total_export"], 0.008 ** 2 / (2 * 0.026) / 4)
+        self.assertGreater(whole["battery_solar_use"], 0)
+        self.assertAlmostEqual(whole["flow_production"], sum(
+            link["value"] for link in whole["flow_links"] if link["source"] == "solar"))
+        self.assertAlmostEqual(whole["flow_consumption"], sum(
+            link["value"] for link in whole["flow_links"] if link["target"] == "home"))
+
+    def test_daily_counter_upgrade_and_local_day(self):
+        zone = "Europe/Bucharest"
+        midnight = 1797631200
+        self.db.execute("INSERT INTO flow_power VALUES (7, 'example', 1, 0, 0, 0, 0, 0)")
+        for offset, value in [(100, 8), (10, 2), (-10, 17)]:
+            payload = {"deviceDataList": [{"deviceSn": "example", "collectionTime": midnight + offset,
+                       "dataList": [{"key": "DailyConsumption", "value": str(value)}]}]}
+            store.archive(self.db, "device/latest", "example", {}, payload, 1000 - offset)
+        self.collector.backfill_flow_power(self.db)
+        self.collector.backfill_flow_power(self.db)
+        self.assertIsNone(daily_readings(self.db, 7, midnight, midnight + 3600, zone))
+        counters = daily_readings(self.db, 7, midnight, midnight + 86400, zone)
+        self.assertEqual(counters["consumption"], 8)
+        self.assertIsNone(counters["charge"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM daily_counters").fetchone()[0], 2)
 
     def test_page_failure_keeps_checkpoint_unadvanced(self):
         original = self.source.fetch

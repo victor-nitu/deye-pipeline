@@ -1,4 +1,5 @@
 """Estimate where measured solar energy went, including later battery use."""
+import math
 import os
 
 
@@ -7,6 +8,41 @@ def battery_efficiency():
     if not 0 < value <= 1:
         raise ValueError("BATTERY_ROUND_TRIP_EFFICIENCY must be between 0 and 1")
     return value
+
+
+def boundaries(row):
+    """Linear constraints where a source, load or allocation changes direction."""
+    _, battery, home, grid, solar, ups = row
+    load = home + ups
+    net = solar - load
+    return (battery, grid, solar, load, net, net + battery, net + grid,
+            net + battery + grid, battery + grid)
+
+
+def segment_cuts(before, after, start, end, available, efficiency):
+    first, last = before[0], after[0]
+    duration = last - first
+    cuts = {first, last}
+    for a, b in zip(boundaries(before), boundaries(after)):
+        if a * b < 0:
+            cuts.add(first + duration * a / (a - b))
+    # When known energy runs out, later discharge has unknown provenance.
+    # Solve the integral of the linear discharge curve in watt-seconds.
+    if before[1] < 0 < after[1]:
+        # Include the charging triangle that precedes the direction change.
+        available += -before[1] * duration * (-before[1] / (after[1] - before[1])) * efficiency / 7200000
+    if available > 0 and max(before[1], after[1]) > 0:
+        slope = (after[1] - before[1]) / duration
+        offset = -before[1] / slope if before[1] < 0 else 0
+        initial = max(0, before[1])
+        target = available * 3600000
+        discriminant = initial ** 2 + 2 * slope * target
+        if discriminant >= 0:
+            until_empty = offset + 2 * target / (initial + math.sqrt(discriminant))
+            if until_empty < duration:
+                cuts.add(first + until_empty)
+    cuts.update((start, end))
+    return sorted(x for x in cuts if first <= x <= min(end, last))
 
 
 def flow_energy(db, station, start, end):
@@ -24,6 +60,8 @@ def flow_energy(db, station, start, end):
         ORDER BY serial, stamp
     """, [station, end]).fetchall()
     result = dict.fromkeys(("solar_to_battery", "grid_export", "battery_solar_use"))
+    result["efficiency"] = efficiency
+    coverage = {}
     # Keep charge observed before and inside the requested interval separate.
     # Only the portion of the prior balance actually discharged enters the
     # diagram as carried-in energy, so one solar kWh is never a second source.
@@ -45,11 +83,8 @@ def flow_energy(db, station, start, end):
         if any(value is None for value in (*earlier[1:], *current[1:])):
             continue
         first = earlier[0]
-        last = min(stamp, end)
-        cuts = [first, last]
-        if first < start < last:
-            cuts.insert(1, start)
         balance = list(balances.get(serial, (0.0, 0.0, 0.0, 0.0)))
+        cuts = segment_cuts(earlier, current, start, end, sum(balance), efficiency)
         for left, right in zip(cuts, cuts[1:]):
             if left >= right:
                 continue
@@ -98,10 +133,18 @@ def flow_energy(db, station, start, end):
                     solar_home = solar_export = solar_other = 0.0
 
             if selected:
+                coverage[serial] = coverage.get(serial, 0) + right - left
                 for key, amount in (("solar_to_battery", solar_charge * hours),
+                                    ("flow_production", solar_kw * hours),
+                                    ("flow_consumption", load * hours),
+                                    ("flow_direct", direct * hours),
+                                    ("grid_import", grid_import * hours),
+                                    ("total_export", grid_export * hours),
+                                    ("charge", charge * hours),
+                                    ("discharge", discharge_kw * hours),
                                     ("grid_export", export * hours),
                                     ("battery_solar_use", solar_home)):
-                    result[key] = (result[key] or 0.0) + amount
+                    result[key] = (result.get(key) or 0.0) + amount
                 unaccounted_charge = max(0, charge - solar_charge - grid_charge)
                 for source, target, amount in (
                     ("solar", "home", direct * hours),
@@ -129,6 +172,12 @@ def flow_energy(db, station, start, end):
     for prior_solar, prior_other, current_solar, current_other in balances.values():
         add_link("battery", "stored", current_solar + current_other)
 
+    result["flow_seconds"] = min((coverage.get(serial, 0) for serial in previous), default=0)
+    if coverage:
+        result["conversion_loss"] = result["charge"] * (1 - efficiency)
+        result["residual"] = (result["flow_production"] + result["grid_import"]
+                              + result["discharge"] - result["flow_consumption"]
+                              - result["total_export"] - result["charge"])
     result["flow_links"] = [{"source": source, "target": target, "value": value}
                             for (source, target), value in links.items()]
     return result

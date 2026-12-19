@@ -84,7 +84,7 @@ def flow_snapshot(db, station, zone):
 def energy_totals(db, station, start, end):
     # Interpolate each pair only over its overlap with the requested interval.
     # Longer gaps are unknown, so they contribute no estimated energy.
-    production, consumption, savings, surplus = db.execute("""
+    integrated = db.execute("""
         WITH samples AS (
             SELECT stamp, production, consumption,
                    lag(stamp) OVER readings AS previous_stamp,
@@ -128,17 +128,46 @@ def energy_totals(db, station, start, end):
         SELECT sum(mean_production * hours), sum(mean_consumption * hours),
                sum(CASE WHEN mean_surplus IS NOT NULL
                    THEN greatest(0, mean_production - mean_surplus) * hours END),
-               sum(mean_surplus * hours)
+               sum(mean_surplus * hours),
+               sum(mean_production * hours) / nullif(sum(hours) FILTER (WHERE mean_production IS NOT NULL), 0),
+               sum(mean_consumption * hours) / nullif(sum(hours) FILTER (WHERE mean_consumption IS NOT NULL), 0),
+               sum((mean_production - mean_consumption) * hours) /
+                   nullif(sum(hours) FILTER (WHERE mean_production - mean_consumption IS NOT NULL), 0),
+               sum(hours * 3600) FILTER (WHERE mean_production - mean_consumption IS NOT NULL)
         FROM solar_surplus
     """, [station, start, end, start, end]).fetchone()
     flows = flow_energy(db, station, start, end)
-    battery_use = flows["battery_solar_use"]
+    production, consumption, direct, surplus, avg_p, avg_c, avg_delta, seconds = integrated
+    elapsed = max(0, min(end, int(time.time())) - start)
+    # Only use a single set of measurements for the diagram and its breakdown.
+    if flows["battery_solar_use"] is not None:
+        direct = flows["flow_direct"]
+        surplus = flows["flow_production"] - direct
     return {"production": production, "consumption": consumption,
-            "direct_solar_use": savings, "savings": savings + battery_use
-            if savings is not None and battery_use is not None else None,
-            "surplus": surplus, **flows,
+            "average_production": avg_p, "average_consumption": avg_c, "average_delta": avg_delta,
+            "station_seconds": seconds or 0, "elapsed_seconds": elapsed,
+            "direct_solar_use": direct, "surplus": surplus,
+            "savings": direct + flows["battery_solar_use"] if flows["battery_solar_use"] is not None else None,
             "delta": production - consumption if production is not None and consumption is not None
-            else None}
+            else None, **flows}
+
+
+def daily_readings(db, station, start, end, zone):
+    local = datetime.fromtimestamp(start, ZoneInfo(zone))
+    if local != local.replace(hour=0, minute=0, second=0, microsecond=0):
+        return None
+    if end != int((local + timedelta(days=1)).timestamp()):
+        return None
+    fields = ("production", "consumption", "grid_import", "total_export", "charge", "discharge")
+    rows = db.execute("""
+        SELECT stamp, production, consumption, grid_import, total_export, charge, discharge
+        FROM daily_counters WHERE station=? AND day=?
+    """, [station, local.date()]).fetchall()
+    if not rows:
+        return None
+    return {"stamp": min(row[0] for row in rows),
+            **{name: sum(values) if None not in values else None
+               for name, values in zip(fields, list(zip(*rows))[1:])}}
 
 
 def available_periods(db, station, start, zone):
@@ -517,8 +546,7 @@ def create_app(service=None, start=True):
                 FROM inverter_buckets GROUP BY bucket ORDER BY bucket
             """, [start, width, station, start, end]).fetchall()
             stats = db.execute("""
-                SELECT avg(production), max(production), avg(consumption), max(consumption),
-                       avg(production - consumption), count(production - consumption)
+                SELECT max(production), max(consumption), count(production - consumption)
                 FROM power WHERE station=? AND stamp>=? AND stamp<?
             """, [station, start, end]).fetchone()
             latest = db.execute("""
@@ -529,16 +557,18 @@ def create_app(service=None, start=True):
             """, [station, start, end, int(time.time())]).fetchone()
             pagination = available_periods(db, station, start, zone)
             totals = energy_totals(db, station, start, end)
+            totals["counters"] = daily_readings(db, station, start, end, zone)
+            averages = {key: totals.pop(key) for key in ("average_production", "average_consumption", "average_delta")}
         checkpoint = database().execute("SELECT fetched_at, through FROM coverage WHERE endpoint=? AND scope=?",
                                         [POWER, str(station)]).fetchone()
         latest_fetch = db.execute("""
             SELECT max(fetched_at) FROM archive WHERE endpoint='station/latest' AND scope=?
         """, [str(station)]).fetchone()[0]
         return {"zone": zone, "start": start, "end": end, "bucket_seconds": width,
-                "points": rows, "raw_points": raw_rows, "stats": dict(zip(
-                    ("average_production", "peak_production", "average_consumption",
-                     "peak_consumption", "average_delta", "paired_readings"), stats
-                )), "totals": totals, "fetched_at": checkpoint[0] if checkpoint else None,
+                "points": rows, "raw_points": raw_rows, "stats": {
+                    **averages, "peak_production": stats[0], "peak_consumption": stats[1],
+                    "paired_readings": stats[2],
+                }, "totals": totals, "fetched_at": checkpoint[0] if checkpoint else None,
                 "latest_fetched_at": latest_fetch, "pagination": pagination,
                 "latest": dict(zip(("stamp", "production", "consumption", "delta"), latest))
                 if latest else None, "flow": flow_snapshot(db, station, zone),

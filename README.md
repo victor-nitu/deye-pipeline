@@ -21,6 +21,22 @@ current readings show an error without falling back to Cloud.
 
 ## Energy estimates
 
+The comparison table shows station power integrated across gaps of at most
+15 minutes alongside inverter estimates and the most recent inverter daily
+counters for a single local calendar day. Counter timestamps matter because
+the last sample can precede midnight. The collector stores daily snapshots
+from device/latest and backfills existing archives on upgrade. A counter
+difference alone cannot establish inverter overhead. The residual is solar
+plus imports and discharge minus home load, charging and exports. It may
+include losses, timing differences and sensor error. Estimated battery losses
+are shown separately and must not be added to that residual.
+
+Power averages use the duration covered by each metric. Delta uses paired
+readings. Coverage excludes future time. For a flat RON/kWh import price,
+the browser multiplies avoided kWh by the locally saved rate. The estimate
+excludes export payments and fixed fees. History CSV and Parquet downloads
+contain the active chart series and its displayed resolution.
+
 The totals card separates direct solar use from later home use of solar energy
 stored in the battery. It estimates the latter from archived inverter solar,
 battery, grid, and load readings. Charging observed while solar exceeds load is
@@ -33,7 +49,9 @@ began has an unknown source, so this is an estimate, not a billing meter.
 Intervals with missing inverter readings longer than 20 minutes are not
 integrated. The station totals and inverter flow estimates use different
 sampling schedules and may not add up exactly.
-The **Where energy went** card uses those inverter readings for a Sankey
+Integration splits at changes in power direction, source allocation and
+depletion of tracked battery energy. The inverter breakdown and the
+**Where energy went** card use those inverter readings for a Sankey
 diagram on History. It follows the selected interval. Solar generation enters
 once; the battery is a transfer node for charging and later discharge. Energy
 stored before the interval appears as a separate source only when discharged.

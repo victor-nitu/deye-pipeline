@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS flow_power (
     station BIGINT, serial VARCHAR, stamp BIGINT, battery DOUBLE, home DOUBLE,
     grid DOUBLE, solar DOUBLE, ups DOUBLE, PRIMARY KEY (station, serial, stamp)
 );
+CREATE TABLE IF NOT EXISTS daily_counters (
+    station BIGINT, serial VARCHAR, day DATE, stamp BIGINT,
+    production DOUBLE, consumption DOUBLE, grid_import DOUBLE, total_export DOUBLE,
+    charge DOUBLE, discharge DOUBLE, PRIMARY KEY (station, serial, day)
+);
 CREATE TABLE IF NOT EXISTS users (name VARCHAR PRIMARY KEY, password VARCHAR,
     can_read BOOLEAN, can_refetch BOOLEAN);
 CREATE TABLE IF NOT EXISTS jobs (id VARCHAR PRIMARY KEY, kind VARCHAR, owner VARCHAR,
