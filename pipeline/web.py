@@ -496,13 +496,23 @@ def create_app(service=None, start=True):
     def stations():
         flags = access()
         is_guest = bool(session.get("guest"))
-        rows = database().execute("SELECT id, name, zone FROM stations ORDER BY name").fetchall()
+        rows = database().execute("""
+            WITH details AS (
+                SELECT scope, arg_max(payload, fetched_at) AS data FROM archive
+                WHERE endpoint='station/detail' GROUP BY scope
+            )
+            SELECT id, name, zone, try_cast(coalesce(
+                json_extract_string(data, '$.station.installedCapacity'),
+                json_extract_string(data, '$.installedCapacity'),
+                json_extract_string(data, '$.data.installedCapacity')) AS DOUBLE)
+            FROM stations LEFT JOIN details ON scope=cast(id AS VARCHAR) ORDER BY name
+        """).fetchall()
         station_ids = [row[0] for row in rows]
         return {"can_read": flags[0], "can_refetch": flags[1],
                 "can_live": bool(flags[0]) and not is_guest,
                 "guest": is_guest,
                 "dongle_stations": current_sources.config.available(station_ids) if flags[0] else [],
-                "stations": [{"id": item[0], "name": item[1], "zone": item[2]} for item in rows]
+                "stations": [{"id": item[0], "name": item[1], "zone": item[2], "capacity_kw": item[3]} for item in rows]
                 if any(flags) else []}
 
     def station_zone(station):

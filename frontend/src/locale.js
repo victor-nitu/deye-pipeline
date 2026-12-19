@@ -4,6 +4,16 @@ export const defaultLocale = "en-US";
 export const LocaleContext = createContext(defaultLocale);
 
 const romanian = {
+  "Flow template": "Aspect flux",
+  "Charging": "Încărcare",
+  "Discharging": "Descărcare",
+  "Importing": "Import",
+  "Exporting": "Export",
+  "Generating": "Producție",
+  "Idle": "Inactiv",
+  "Other": "Rest",
+  "Balance gap": "Diferență",
+  "of": "din",
   "Date": "Data",
   "Saved forecasts": "Prognoze salvate",
   "Day-ahead accuracy": "Precizia prognozei pentru ziua următoare",

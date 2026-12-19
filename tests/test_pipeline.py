@@ -135,6 +135,8 @@ class PipelineTests(unittest.TestCase):
             return client.post("/api/stations/7/refetch", json={})
 
         login("reader")
+        store.archive(self.db, "station/detail", "7", {}, {"station": {"installedCapacity": 10}}, 9999999999)
+        self.assertEqual(client.get("/api/stations").json["stations"][0]["capacity_kw"], 10)
         source_count = len(self.source.calls)
         chart = client.get(f"/api/stations/7/power?start={first}&end={first + 5400}")
         self.assertEqual(chart.json["points"][0], [first, 1.5, 2.5])

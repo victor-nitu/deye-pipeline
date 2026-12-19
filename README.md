@@ -14,7 +14,12 @@ baseline and continues it with one-second dongle samples held only in the
 browser session. Both Totals and Raw data modes show that continuation.
 Outside Live mode, historical charts, today's statistics, station inventory,
 and scheduled collection continue to use DeyeCloud. The selector is saved in
-the browser's `deye_source` cookie. When there is no saved choice, a configured
+the browser's `deye_panels` preference cookie alongside the tariff, language,
+theme, Flow template, selected station, panel visibility and History mode
+and range. Existing local preferences migrate on first load. The cookie
+lasts one year. Live mode stays session-only. Settings offers Classic Flow,
+Circuit, Solar Dial and Homestead. See the [template guide](frontend/src/flow-templates/README.md).
+ When there is no saved choice, a configured
 dongle is selected by default for its station; otherwise Cloud is selected.
 If a selected dongle is unreachable, the
 current readings show an error without falling back to Cloud.

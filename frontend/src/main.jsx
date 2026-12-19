@@ -7,12 +7,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { dateKey, dayBounds, format, monthBounds, readPanels, readRange, readSource, savePanels, saveRange, saveSource, shiftDay, shiftMonth, sourceForStation } from "./dates";
+import { migratePreferences, preference, savePreference, dateKey, dayBounds, format, monthBounds, readPanels, readRange, readSource, savePanels, saveRange, saveSource, shiftDay, shiftMonth, sourceForStation } from "./dates";
 import { CollapsibleCard } from "./collapsible-card";
 import { PowerChart, powerSeries } from "./power-chart";
 import { historyCsv, historyParquet, downloadHistory } from "./history-export";
 import { Weather } from "./weather";
 import { EnergySummary, TariffContext } from "./energy-summary";
+import { templates } from "./flow-templates";
 import { EnergyFlow } from "./energy-flow";
 import { EnergySankey } from "./energy-sankey";
 import { appendDongleSample, DONGLE_LIVE_WINDOW_SECONDS, dongleLiveSeries } from "./live-series";
@@ -176,7 +177,7 @@ function SolarActivityCard({ activity, zone, open, onToggle }) {
   );
 }
 
-function Dashboard({ permissions, station, page, source, live, onLiveChange, onExpired, dark }) {
+function Dashboard({ templateId, permissions, station, page, source, live, onLiveChange, onExpired, dark }) {
   const { locale, t } = useLocale();
   const [range, setRange] = useState(readRange);
   const [edited, setEdited] = useState(null);
@@ -185,7 +186,7 @@ function Dashboard({ permissions, station, page, source, live, onLiveChange, onE
   const [currentError, setCurrentError] = useState("");
   const [currentRefreshing, setCurrentRefreshing] = useState(false);
   const [dongleSamples, setDongleSamples] = useState([]);
-  const [historyMode, setHistoryMode] = useState("totals");
+  const [historyMode, setHistoryMode] = useState(() => preference("historyMode") === "raw" ? "raw" : "totals");
   const [panels, setPanels] = useState(readPanels);
   const panelOpen = (id) => panels[id] ?? true;
   const onPanelToggle = (id, open) => setPanels((previous) => previous[id] === open ? previous : { ...previous, [id]: open });
@@ -451,7 +452,7 @@ function Dashboard({ permissions, station, page, source, live, onLiveChange, onE
       {(page === "flow" || live) && currentError && <Alert variant="destructive"><AlertDescription>{t(currentError)}</AlertDescription></Alert>}
 
       {page === "flow" && <section className="order-1 grid gap-3 sm:order-2 sm:gap-5">
-        <EnergyFlow flow={current?.flow} zone={series?.zone ?? zone} source={source}
+        <EnergyFlow templateId={templateId} capacity={station.capacity_kw} flow={current?.flow} zone={series?.zone ?? zone} source={source}
           open={panelOpen("flow")} onToggle={onPanelToggle}
           loading={!current && !currentError} refreshing={currentRefreshing} />
         {series?.stats && <IntervalStats title="Today's statistics · Cloud" stats={series.stats}
@@ -472,7 +473,7 @@ function Dashboard({ permissions, station, page, source, live, onLiveChange, onE
                 <Button key={mode} type="button" size="sm" aria-pressed={historyMode === mode}
                   variant={historyMode === mode ? "default" : "ghost"}
                   className={historyMode === mode ? "shadow-sm" : "text-muted-foreground hover:text-foreground"}
-                  onClick={() => setHistoryMode(mode)}>{t(label)}</Button>
+                  onClick={() => { savePreference("historyMode", mode); setHistoryMode(mode); }}>{t(label)}</Button>
               ))}
             </div>
             {["csv", "parquet"].map(format => (
@@ -580,21 +581,23 @@ function pageFromPath() {
 }
 
 function App() {
-  const [rate, setRate] = useState(() => {
-    try { return localStorage.getItem("deye_ron_kwh") ?? ""; } catch { return ""; }
-  });
+  const [rate, setRate] = useState(() => preference("rate"));
   const price = rate.trim() ? Number(rate.replace(",", ".")) : NaN;
 
-  const [locale, setLocale] = useState(() => localStorage.getItem("deye-locale") === "ro-RO"
+  const [locale, setLocale] = useState(() => preference("locale") === "ro-RO"
     ? "ro-RO" : defaultLocale);
   const t = (key) => translate(locale, key);
   const [session, setSession] = useState(undefined);
-  const [stationId, setStationId] = useState("");
+  const [stationId, setStationId] = useState(() => preference("station"));
   const [page, setPage] = useState(pageFromPath);
   const [showLogin, setShowLogin] = useState(false);
   const [error, setError] = useState("");
+  const [templateId, setTemplateId] = useState(() => {
+    const saved = preference("template");
+    return templates.find(item => item.id === saved)?.id ?? templates[0].id;
+  });
   const [theme, setTheme] = useState(() => {
-    const saved = localStorage.getItem("deye-theme");
+    const saved = preference("theme");
     return saved === "light" || saved === "dark" ? saved : "system";
   });
   const [source, setSource] = useState(readSource);
@@ -662,7 +665,7 @@ function App() {
   }
 
   function chooseTheme(next) {
-    localStorage.setItem("deye-theme", next);
+    savePreference("theme", next);
     setTheme(next);
   }
 
@@ -678,7 +681,7 @@ function App() {
             {session?.stations?.length > 1 && <div className="flex items-center gap-2">
               <Label htmlFor="station">{t("Station")}</Label>
               <NativeSelect id="station" value={station.id}
-                onChange={(event) => { setStationId(event.target.value); setLive(false); }}>
+                onChange={(event) => { savePreference("station", event.target.value); setStationId(event.target.value); setLive(false); }}>
                 {session.stations.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
               </NativeSelect>
             </div>}
@@ -732,23 +735,33 @@ function App() {
             </div>}
             <div className="grid gap-2">
               <Label htmlFor="tariff">{t("Import tariff")} (RON/kWh)</Label>
-              <Input id="tariff" inputMode="decimal" placeholder="—" value={rate}
+              <Input id="tariff" maxLength={16} inputMode="decimal" placeholder="—" value={rate}
                 aria-invalid={!!rate && !(Number.isFinite(price) && price >= 0)}
                 onChange={event => {
                   const value = event.target.value;
                   setRate(value);
-                  try { localStorage.setItem("deye_ron_kwh", value); } catch { /* session only */ }
+                  savePreference("rate", value);
                 }} />
             </div>
             <div className="grid gap-2">
               <Label htmlFor="language">{t("Language")}</Label>
               <NativeSelect id="language" className="w-full" value={locale} onChange={(event) => {
                 const next = event.target.value;
-                localStorage.setItem("deye-locale", next);
+                savePreference("locale", next);
                 setLocale(next);
               }}>
                 <option value="en-US" lang="en-US">English (US)</option>
                 <option value="ro-RO" lang="ro-RO">Română</option>
+              </NativeSelect>
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="flow-template">{t("Flow template")}</Label>
+              <NativeSelect id="flow-template" className="w-full" value={templateId} onChange={event => {
+                const next = event.target.value;
+                setTemplateId(next);
+                savePreference("template", next);
+              }}>
+                {templates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </NativeSelect>
             </div>
             <div className="grid gap-2">
@@ -768,7 +781,7 @@ function App() {
           : session && (!session.guest || !showLogin)
             ? page === "weather" && station && session.can_read
               ? <Weather key={station.id} station={station} api={api} onExpired={onExpired} />
-              : <TariffContext.Provider value={price}><Dashboard key={station?.id} permissions={session} station={station} page={page} source={selectedSource}
+              : <TariffContext.Provider value={price}><Dashboard templateId={templateId} key={station?.id} permissions={session} station={station} page={page} source={selectedSource}
                 live={live} onLiveChange={setLive} onExpired={onExpired} dark={dark} /></TariffContext.Provider>
             : <Login onLogin={openSession} onGuest={session?.guest
               ? () => setShowLogin(false) : continueAsGuest} guestSession={Boolean(session?.guest)} />}
@@ -777,4 +790,5 @@ function App() {
   );
 }
 
+migratePreferences();
 createRoot(document.getElementById("root")).render(<App />);
