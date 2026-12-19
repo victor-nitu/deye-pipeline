@@ -41,6 +41,8 @@ export function Weather({ station, api, onExpired }) {
     data.days.find(d => d.hours.some(h => h.stamp + 3600 > Date.now() / 1000 && h.watts > 0)) ?? data.days[0];
   const hours = day.hours.filter(h => h.watts > 0 || h.sun > 0);
   const peak = hours.reduce((best, h) => !best || best.watts < h.watts ? h : best, null);
+  const { history, weights, errors, combined_error } = data.scores;
+  const ranked = Object.keys(weights).sort((a, b) => errors[a] - errors[b]);
   const estimates = day.providers.map(p => p.energy);
   return <section className="grid gap-4">
     {warning}
@@ -89,13 +91,49 @@ export function Weather({ station, api, onExpired }) {
     <Card className="gap-3 p-4 sm:p-6">
       <h3 className="font-semibold">{t("Model comparison")} · {number(Math.min(...estimates))}–{number(Math.max(...estimates))} kWh</h3>
       {day.providers.map(p => <div key={p.name} className="flex flex-wrap justify-between gap-1 border-t border-border pt-2 text-sm tabular-nums">
-        <strong>{p.name}</strong><span>{number(p.sun)} h · {number(p.peak, 0)} W/m² · {number(p.energy)} kWh</span>
+        <strong>{p.name} · {number(p.weight * 100)}%</strong><span>{number(p.sun)} h · {number(p.peak, 0)} W/m² · {number(p.energy)} kWh</span>
       </div>)}
       <p className="text-sm text-muted-foreground">{data.calibration_days
         ? t("solarCalibration", { days: data.calibration_days })
         : t("solarFallback", { capacity: number(data.capacity) })}{" "}
         <a className="underline" href="https://open-meteo.com/en/docs" target="_blank" rel="noreferrer">Open-Meteo</a>
       </p>
+    </Card>
+    <Card className="gap-3 p-4 sm:p-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="font-semibold">{t("Day-ahead accuracy")}</h3>
+        <span className="text-sm text-muted-foreground">{t("Saved forecasts")} · {data.saved_runs}</span>
+      </div>
+      <p className="text-sm text-muted-foreground">{t("scoreMethod", { count: history.length })}</p>
+      <table className="w-full text-right text-sm tabular-nums">
+        <thead className="text-muted-foreground"><tr><th className="text-left">{t("Model")}</th>
+          <th>{t("Mean absolute error")}</th><th>{t("Weight")}</th></tr></thead>
+        <tbody>{ranked.map(name => <tr key={name} className="border-t border-border">
+          <th className="py-2 text-left font-medium">{name}</th>
+          <td>{errors[name] == null ? "—" : number(errors[name], 2) + " kWh"}</td>
+          <td>{number(weights[name] * 100)}%</td>
+        </tr>)}
+        {combined_error != null && <tr className="border-t border-border font-semibold">
+          <th className="py-2 text-left">{t("Combined")}</th><td>{number(combined_error, 2)} kWh</td><td>—</td>
+        </tr>}</tbody>
+      </table>
+      {!history.length ? <p className="text-sm text-muted-foreground">{t("scorePending")}</p> :
+        <details>
+          <summary className="cursor-pointer text-sm font-medium">{t("Forecast vs actual")} · kWh</summary>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
+              <thead><tr><th className="text-left">{t("Date")}</th><th>{t("Actual")}</th>
+                <th className="px-2">{t("Combined")}</th>
+                {ranked.map(name => <th className="px-2" key={name}>{name}</th>)}</tr></thead>
+              <tbody>{history.map(row => <tr key={row.date} className="border-t border-border">
+                <td className="py-2 pr-3 text-left">{row.date}</td>
+                <td className="font-semibold">{number(row.actual, 2)}</td>
+                <td className="px-2">{number(row.combined, 2)}</td>
+                {ranked.map(name => <td className="px-2" key={name}>{number(row.forecasts[name], 2)}</td>)}
+              </tr>)}</tbody>
+            </table>
+          </div>
+        </details>}
     </Card>
   </section>;
 }

@@ -273,11 +273,11 @@ python -m unittest discover -s tests -v
 
 ## Weather
 
-Opening Weather requests a five-day forecast for the selected station. The
+The service refreshes five-day forecasts for each station every 30 minutes. The
 server sends coordinates rounded to 0.01 degrees to [Open-Meteo](https://open-meteo.com/en/docs)
 and caches forecasts for 30 minutes. It can reuse a same-day forecast for up
 to six hours during outages. No Deye credentials or readings are sent.
-The page averages complete DWD ICON, NOAA GFS and ECMWF IFS hourly forecasts
+The page combines complete DWD ICON, NOAA GFS and ECMWF IFS hourly forecasts
 in station time. The daily range is the spread of model outputs.
 
 For each of the last 14 completed local days, divide production from a late
@@ -286,3 +286,16 @@ ratio from at least three eligible days to convert hourly irradiance into
 energy, capped at installed capacity per hour. This approximates the effects
 of panel orientation and system losses. With less data, assume an 80%
 performance ratio. Today's estimate includes elapsed hours.
+
+Each successful refresh writes a timestamped snapshot to DuckDB, including
+the individual daily predictions, weights and combined hourly estimates.
+Scoring uses the last complete three-model forecast issued the previous
+local day. Only completed days with inverter counters from 22:00 or later
+qualify. Zero production counts. Missing readings do not count as zero.
+
+For the last 30 calendar days, rank providers by mean absolute error in kWh
+on those same matched days. Normalize inverse errors with a 0.1 kWh floor.
+With n matched days, the blend uses n/(n+7) of those normalized weights
+and 7/(n+7) of equal weights. The day-ahead weights apply to all horizons,
+renormalized for available models. The combined forecast is evaluated as
+originally issued. No past forecasts are reconstructed from observed weather.

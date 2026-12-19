@@ -43,3 +43,38 @@ class WeatherTests(unittest.TestCase):
     def test_empty_forecast_is_not_zero_production(self):
         with self.assertRaises(ValueError):
             estimate({"time": []}, self.zone, self.start.date(), 10, [])
+
+    def test_day_ahead_learning_excludes_revisions_and_incomplete_days(self):
+        import duckdb
+        from pipeline.store import SCHEMA
+        from pipeline.weather import save_snapshot, scorecard
+        with duckdb.connect() as db:
+            db.execute(SCHEMA)
+            today = self.start.date()
+            yesterday = today - timedelta(days=1)
+            issued = yesterday - timedelta(days=1)
+            def snapshot(day, hour, energies):
+                stamp = int(datetime.combine(day, self.start.time(), self.zone).replace(hour=hour).timestamp())
+                save_snapshot(db, 7, stamp, day, [{
+                    "date": yesterday.isoformat(), "energy": sum(energies)/len(energies),
+                    "providers": [{"name": n, "energy": e} for n, e in zip(MODELS.values(), energies)],
+                }])
+            snapshot(issued, 10, [2, 2, 2])
+            snapshot(issued, 21, [0, 1, 4])
+            snapshot(issued, 22, [6, 6])
+            snapshot(yesterday, 19, [0, 0, 0])
+            db.execute("INSERT INTO daily_counters VALUES (7,'inv',?,?,0,0,0,0,0,0)",
+                       [yesterday, int(self.start.timestamp())-14400])
+            self.assertFalse(scorecard(db, 7, self.zone, today)["history"])
+            db.execute("UPDATE daily_counters SET stamp=?", [int(self.start.timestamp())-600])
+            scores = scorecard(db, 7, self.zone, today)
+            self.assertEqual(len(scores["history"]), 1)
+            self.assertEqual(list(scores["errors"].values()), [0, 1, 4])
+            weights = scores["weights"]
+            self.assertAlmostEqual(sum(weights.values()), 1)
+            self.assertGreater(weights["DWD ICON"], weights["NOAA GFS"])
+            self.assertFalse(scorecard(db, 8, self.zone, today)["history"])
+            self.assertFalse(scorecard(db, 7, self.zone, today + timedelta(days=31))["history"])
+            day = estimate(self.hourly, self.zone, today, 10, [], weights)["days"][0]
+            self.assertLess(day["peak"], 200)
+            self.assertAlmostEqual(day["energy"], sum(p["energy"]*p["weight"] for p in day["providers"]))

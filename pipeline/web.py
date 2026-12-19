@@ -258,7 +258,7 @@ class Service:
             raise ValueError("History window must be positive")
 
     def start(self):
-        for target in (self.collect_loop, self.backup_loop):
+        for target in (self.collect_loop, self.backup_loop, self.weather_loop):
             threading.Thread(target=target, daemon=True).start()
 
     def queue(self, db, kind, owner, target):
@@ -325,6 +325,17 @@ class Service:
     @staticmethod
     def finish(db, job, state, detail=None):
         db.execute("UPDATE jobs SET state=?, detail=? WHERE id=?", [state, detail, job])
+
+    def weather_loop(self):
+        # Keep collecting even when nobody has the dashboard open.
+        with self.db.cursor() as db:
+            while True:
+                for station, zone in db.execute("SELECT id, zone FROM stations").fetchall():
+                    try:
+                        forecast(db, station, zone)
+                    except Exception:
+                        LOG.warning("Forecast unavailable for station %s", station)
+                time.sleep(1800)
 
     def backup_loop(self):
         with self.db.cursor() as db:

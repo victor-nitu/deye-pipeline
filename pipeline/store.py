@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS flow_power (
     station BIGINT, serial VARCHAR, stamp BIGINT, battery DOUBLE, home DOUBLE,
     grid DOUBLE, solar DOUBLE, ups DOUBLE, PRIMARY KEY (station, serial, stamp)
 );
+CREATE TABLE IF NOT EXISTS solar_forecasts (
+    station BIGINT, issued BIGINT, issue_day DATE, target_day DATE, forecast JSON,
+    PRIMARY KEY (station, issued, target_day)
+);
 CREATE TABLE IF NOT EXISTS daily_counters (
     station BIGINT, serial VARCHAR, day DATE, stamp BIGINT,
     production DOUBLE, consumption DOUBLE, grid_import DOUBLE, total_export DOUBLE,

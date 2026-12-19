@@ -4,6 +4,17 @@ export const defaultLocale = "en-US";
 export const LocaleContext = createContext(defaultLocale);
 
 const romanian = {
+  "Date": "Data",
+  "Saved forecasts": "Prognoze salvate",
+  "Day-ahead accuracy": "Precizia prognozei pentru ziua următoare",
+  "Model": "Model",
+  "Mean absolute error": "Eroare absolută medie",
+  "Weight": "Pondere",
+  "Combined": "Combinat",
+  "Forecast vs actual": "Prognoză și producție reală",
+  "Actual": "Real",
+  "scoreMethod": "Comparăm ultima prognoză completă din ziua precedentă cu producția zilnică a invertorului. O eroare mai mică înseamnă o pondere mai mare. Zile comparabile din ultimele 30 de zile: {count}.",
+  "scorePending": "Ponderile sunt egale până când avem o zi încheiată cu prognoze salvate de la toate cele trei modele și o citire târzie a invertorului.",
   "Weather": "Vreme",
   "Solar forecast": "Prognoză solară",
   "Solar forecast unavailable.": "Prognoza solară nu este disponibilă.",
@@ -19,7 +30,7 @@ const romanian = {
   "Sun": "Soare",
   "Model comparison": "Comparație modele",
   "solarHoursNote": "Fiecare rând arată minutele cu soare, iradianța medie pe plan orizontal și energia estimată în ora care începe la ora afișată. Panourile produc și în lumină difuză.",
-  "solarCalibration": "Media modelelor disponibile, calibrată pe baza producției zilnice a invertorului și a iradierii din {days} zile recente. Intervalul reflectă diferențele dintre modele.",
+  "solarCalibration": "Media ponderată a modelelor disponibile, calibrată pe baza producției zilnice a invertorului și a iradierii din {days} zile recente. Intervalul reflectă diferențele dintre modele.",
   "solarFallback": "Istoric insuficient. Estimare bazată pe {capacity} kW instalați și un randament al sistemului de 80%.",
   "Solar power history": "Istoricul energiei solare",
   "Solar dashboard": "Panou solar",
@@ -187,8 +198,10 @@ const romanian = {
 };
 
 const english = {
+  "scoreMethod": "We compare the previous day’s last complete forecast with inverter production. Lower average errors earn higher weights as evidence accumulates. Matched days in the last 30 days: {count}.",
+  "scorePending": "Weights start equal. Rankings appear after a full day with all three forecasts saved in advance and a late inverter reading.",
   "solarHoursNote": "Each row shows bright sunshine minutes, average horizontal irradiance and expected energy for the hour starting at the time shown. Panels can also produce in diffuse light.",
-  "solarCalibration": "Available models are averaged equally. Output is calibrated against daily inverter production and solar irradiation from {days} recent days. The range shows model disagreement.",
+  "solarCalibration": "Output is calibrated against daily inverter production and solar irradiation from {days} recent days. The range shows model disagreement.",
   "solarFallback": "Limited history. Output assumes {capacity} kW installed and an 80% performance ratio.",
   "Power chart label": "Production and consumption power in kilowatts",
   "Raw power chart label": "Battery, home, grid, solar and UPS power in kilowatts",
