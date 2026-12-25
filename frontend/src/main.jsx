@@ -449,20 +449,22 @@ function Dashboard({ templateId, permissions, station, page, source, live, onLiv
     <div className="grid gap-3 sm:gap-5">
       {page === "history" && <CollapsibleCard id="filters" title={t("Filters")} open={panelOpen("filters")}
         onToggle={onPanelToggle} className="order-1">
-        <form onSubmit={apply} className="flex flex-wrap items-end gap-2">
+        <form onSubmit={apply} className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end">
             {[["start", "From"], ["end", "To"]].map(([key, label]) => (
-              <div key={key} className="grid gap-1">
+              <div key={key} className="col-span-2 grid min-w-0 gap-1 sm:col-auto">
                 <Label htmlFor={key} className="text-xs">{t(label)}</Label>
                 <Input id={key} className="h-8 text-sm" type="datetime-local" step={live ? 1 : 60} value={fields[key] ?? ""} readOnly={live}
                   onChange={(event) => setEdited({ ...fields, [key]: event.target.value })} />
               </div>
             ))}
+            <div className="col-span-2 flex flex-wrap gap-2 sm:contents">
             {permissions.can_read && <Button size="sm" type="submit" disabled={live}>{t("Apply")}</Button>}
             {permissions.can_read && <Button size="sm" type="button" variant="outline" onClick={() => selectRange({})}>{t("Today")}</Button>}
             {permissions.can_read && <Button size="sm" type="button"
               variant={!live && range.monthToDate ? "secondary" : "outline"}
               aria-pressed={Boolean(!live && range.monthToDate)}
               onClick={() => selectRange({ monthToDate: true })}>{t("Month to date")}</Button>}
+            </div>
         </form>
       </CollapsibleCard>}
 
@@ -487,8 +489,8 @@ function Dashboard({ templateId, permissions, station, page, source, live, onLiv
             range.month ? { month: "long", year: "numeric" } : { dateStyle: "long" }, locale,
           )}</h2>}>
         <div className="grid gap-3 pb-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-border bg-muted p-1" role="group" aria-label={t("Chart data")}>
+          <div className="grid gap-2 sm:flex sm:flex-wrap sm:items-center">
+            <div className="inline-flex w-fit rounded-lg border border-border bg-muted p-1" role="group" aria-label={t("Chart data")}>
               {[["totals", "Totals"], ["raw", "Raw data"]].map(([mode, label]) => (
                 <Button key={mode} type="button" size="sm" aria-pressed={historyMode === mode}
                   variant={historyMode === mode ? "default" : "ghost"}
@@ -496,6 +498,7 @@ function Dashboard({ templateId, permissions, station, page, source, live, onLiv
                   onClick={() => { savePreference("historyMode", mode); setHistoryMode(mode); }}>{t(label)}</Button>
               ))}
             </div>
+            <div className="flex flex-wrap gap-2">
             {["csv", "parquet"].map(format => (
               <Button key={format} type="button" size="sm" variant="outline" disabled={!canExport}
                 onClick={async () => {
@@ -511,6 +514,7 @@ function Dashboard({ templateId, permissions, station, page, source, live, onLiv
                 {t(format === "csv" ? "Export CSV" : "Export Parquet")}
               </Button>
             ))}
+            </div>
           </div>
           {!live && pagination && Object.values(pagination).some(Boolean) &&
           <nav aria-label={t("Chart period")} className="flex flex-wrap gap-2">
