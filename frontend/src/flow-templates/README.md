@@ -3,7 +3,7 @@
 Each child directory contains a template's index.jsx and its own assets.
 Vite discovers these directories at build time. Export a unique, stable
 `template` object with `id`, `name`, and numeric `order` plus a default React
-component. Classic Flow uses order 0 and is the fallback. Use positive order
+component. Solar Dial uses order 0 and is the fallback. Use positive order
 values for additional templates. Keep each folder independent of sibling
 templates and import its assets with relative paths.
 

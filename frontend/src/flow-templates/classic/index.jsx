@@ -1,7 +1,7 @@
 import { power } from "../readings";
 import { BatteryCharging, Cable, House, PlugZap, Sun, Zap } from "lucide-react";
 
-export const template = { id: "classic", name: "Classic Flow", order: 0 };
+export const template = { id: "classic", name: "Deye", order: 2 };
 
 function FlowLink({ path, reversePath, value, color }) {
   const active = Number.isFinite(value) && Math.abs(value) >= 1;

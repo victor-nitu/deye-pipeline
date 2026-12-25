@@ -182,6 +182,7 @@ function Dashboard({ templateId, permissions, station, page, source, live, onLiv
   const [range, setRange] = useState(readRange);
   const [edited, setEdited] = useState(null);
   const [series, setSeries] = useState(null);
+  const [forecast, setForecast] = useState(null);
   const [current, setCurrent] = useState(null);
   const [currentError, setCurrentError] = useState("");
   const [currentRefreshing, setCurrentRefreshing] = useState(false);
@@ -229,6 +230,24 @@ function Dashboard({ templateId, permissions, station, page, source, live, onLiv
     : exportPoints?.length;
   const historyTotals = activeSelection ? selectionResult?.interval === activeSelection
     ? selectionResult.totals : null : series?.totals;
+  const forecastKwh = forecast?.days?.find(day => day.date === today)?.energy;
+
+  useEffect(() => {
+    if (!station || !permissions.can_read || page !== "flow" || templateId !== "orbit") return;
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        const data = await api(`/api/stations/${station.id}/weather`, { signal: controller.signal });
+        if (!controller.signal.aborted) setForecast(data);
+      } catch {
+        if (!controller.signal.aborted) setForecast(null);
+      }
+    };
+    setForecast(null);
+    load();
+    const timer = setInterval(load, 15 * 60 * 1000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [station?.id, permissions.can_read, page, templateId]);
 
   useEffect(() => {
     setSelection(null);
@@ -453,6 +472,7 @@ function Dashboard({ templateId, permissions, station, page, source, live, onLiv
 
       {page === "flow" && <section className="order-1 grid gap-3 sm:order-2 sm:gap-5">
         <EnergyFlow templateId={templateId} capacity={station.capacity_kw} flow={current?.flow} zone={series?.zone ?? zone} source={source}
+          forecastKwh={forecastKwh} producedKwh={series?.totals?.production}
           open={panelOpen("flow")} onToggle={onPanelToggle}
           loading={!current && !currentError} refreshing={currentRefreshing} />
         {series?.stats && <IntervalStats title="Today's statistics · Cloud" stats={series.stats}

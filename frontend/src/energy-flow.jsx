@@ -5,7 +5,8 @@ import { CollapsibleCard } from "./collapsible-card";
 import { format } from "./dates";
 import { useLocale } from "./locale";
 
-export function EnergyFlow({ templateId, capacity, flow, zone, source, open, onToggle, loading = false, refreshing = false }) {
+export function EnergyFlow({ templateId, capacity, flow, zone, source, open, onToggle,
+  forecastKwh, producedKwh, loading = false, refreshing = false }) {
   const { locale, t } = useLocale();
   const Template = templates.find(item => item.id === templateId)?.Component ?? templates[0].Component;
   return <CollapsibleCard id="flow" title={<h2>{t(source === "dongle" ? "Energy flow · Dongle" : "Energy flow · Cloud")}</h2>}
@@ -21,7 +22,8 @@ export function EnergyFlow({ templateId, capacity, flow, zone, source, open, onT
         })}</p>}
       </div>
     </div>
-      {flow ? <Template {...readings(flow, capacity, locale, t)} /> : <p className="grid h-50 place-items-center text-sm text-muted-foreground">
+      {flow ? <Template {...readings(flow, capacity, locale, t)}
+        forecastKwh={forecastKwh} producedKwh={producedKwh} /> : <p className="grid h-50 place-items-center text-sm text-muted-foreground">
         {t(loading ? "Loading chart…" : "No inverter flow readings available yet.")}
       </p>}
   </CollapsibleCard>;

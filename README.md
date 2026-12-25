@@ -17,8 +17,9 @@ and scheduled collection continue to use DeyeCloud. The selector is saved in
 the browser's `deye_panels` preference cookie alongside the tariff, language,
 theme, Flow template, selected station, panel visibility and History mode
 and range. Existing local preferences migrate on first load. The cookie
-lasts one year. Live mode stays session-only. Settings offers Classic Flow,
-Circuit, Solar Dial and Homestead. See the [template guide](frontend/src/flow-templates/README.md).
+lasts one year. Live mode stays session-only. Settings offers Solar Dial,
+Circuit, Deye and Homestead. Solar Dial is the default when no template is saved.
+See the [template guide](frontend/src/flow-templates/README.md).
  When there is no saved choice, a configured
 dongle is selected by default for its station; otherwise Cloud is selected.
 If a selected dongle is unreachable, the

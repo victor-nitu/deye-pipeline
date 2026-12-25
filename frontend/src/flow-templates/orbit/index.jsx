@@ -2,9 +2,48 @@ import { Sun, Zap } from "lucide-react";
 import { Display, Reading } from "../Display";
 import { Wire } from "../Wire";
 
-export const template = { id: "orbit", name: "Solar Dial", order: 2 };
+export const template = { id: "orbit", name: "Solar Dial", order: 0 };
 
-export default function SolarDial({ flow, items, capacity, watts, t, homeTotal }) {
+const ringRadius = 105;
+const halfArcLength = ringRadius * 140 * Math.PI / 180;
+
+function ringArc(start, end) {
+  const point = angle => [ringRadius * Math.sin(angle * Math.PI / 180),
+    -ringRadius * Math.cos(angle * Math.PI / 180)];
+  const [x1, y1] = point(start);
+  const [x2, y2] = point(end);
+  return `M${x1} ${y1} A${ringRadius} ${ringRadius} 0 0 1 ${x2} ${y2}`;
+}
+
+function ForecastRing({ forecastKwh, producedKwh, locale, t }) {
+  const forecast = Number.isFinite(forecastKwh) && forecastKwh > 0 ? forecastKwh : null;
+  const produced = Number.isFinite(producedKwh) ? Math.max(0, producedKwh) : null;
+  const progress = forecast && produced != null ? produced / forecast : 0;
+  const forecastLabel = forecast == null ? "—" : new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1, maximumFractionDigits: 1,
+  }).format(Math.ceil(forecast * 10 - 1e-9) / 10);
+  const legendWidth = Math.max(21, forecastLabel.length * 5 + 6);
+  return <g role="img" aria-label={`${t("Forecast production")}: ${forecast == null ? "—" : `${forecastLabel} kWh`}. ${t("Production")}: ${produced == null ? "—" : `${produced.toFixed(1)} kWh`}.`}>
+    <path d={ringArc(-140, 0)} fill="none" stroke="light-dark(#d5dfe6, #344451)" strokeWidth="3" />
+    <path d={ringArc(0, 140)} fill="none" stroke="light-dark(#d5dfe6, #344451)" strokeWidth="3" />
+    {progress > 0 && <path d={ringArc(-140, 0)} fill="none"
+      stroke="light-dark(#ad8249, #c9ab7f)" strokeWidth="3"
+      strokeDasharray={`${Math.min(progress, 1) * halfArcLength} ${halfArcLength}`}
+      className="motion-safe:transition-[stroke-dasharray] motion-safe:duration-700" />}
+    {progress > 1 && <path d={ringArc(0, 140)} fill="none"
+      stroke="light-dark(#b58372, #c99a8b)" strokeWidth="3"
+      strokeDasharray={`${Math.min(progress - 1, 1) * halfArcLength} ${halfArcLength}`}
+      className="motion-safe:transition-[stroke-dasharray] motion-safe:duration-700" />}
+    <path d="M0 -101V-109" stroke="light-dark(#a48153, #c9ab7f)" strokeWidth="1.5" />
+    <rect x={-legendWidth / 2} y="-121" width={legendWidth} height="12" rx="6"
+      fill="light-dark(#ffffff, #101c27)" />
+    <text y="-112" textAnchor="middle" fontSize="9" fontWeight="600"
+      fill="light-dark(#8a6c45, #d9b990)">{forecastLabel}</text>
+  </g>;
+}
+
+export default function SolarDial({ flow, items, capacity, watts, t, homeTotal,
+  forecastKwh, producedKwh, locale }) {
   const ratio = capacity > 0 && Number.isFinite(flow.solar) ? flow.solar / (capacity * 1000) : null;
   return <Display className="rounded-2xl bg-[#f3f7fb] text-[#142f43] dark:bg-[#0d151e] dark:text-[#edf5ff]" smallHeight={560}>
     {small => <>
@@ -24,6 +63,7 @@ export default function SolarDial({ flow, items, capacity, watts, t, homeTotal }
         <circle r="117" fill="light-dark(#ffffff, #101c27)" />
         {Array.from({ length: 96 }, (_, i) => <path key={i} transform={`rotate(${-140 + i * 280 / 95})`}
           d="M0 -123V-135" strokeWidth="3" strokeLinecap="round" stroke={i < Math.round(ratio * 96) ? "light-dark(#995606, #ffd379)" : "light-dark(#acbdcd, #374652)"} />)}
+        <ForecastRing forecastKwh={forecastKwh} producedKwh={producedKwh} locale={locale} t={t} />
         <Sun x="-17" y="-88" size="34" color="light-dark(#995606, #ffd379)" />
         <text y="-25" fill="light-dark(#476075, #a6bace)" fontSize="19">{items.solar[0]}</text>
         <text y="28" fontWeight="650" fontSize="40" fill="currentColor">{items.solar[1]}</text>
